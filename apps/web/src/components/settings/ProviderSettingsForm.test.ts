@@ -41,24 +41,32 @@ describe("ProviderSettingsForm helpers", () => {
       settingsSchema: AntigravitySettings,
     };
     const keys = (value: unknown, awakeBrand = true) =>
-      deriveProviderSettingsFields(definition, value, awakeBrand).map(({ key }) => key);
-    expect(keys({ binaryPath: "/opt/awake/bin/agy" })).toEqual(["binaryPath"]);
+      deriveProviderSettingsFields(definition, value, undefined, awakeBrand).map(({ key }) => key);
+    // A method that reads every credential field, so none hides for the method alone.
+    const authMethod = "agent-platform";
+    expect(keys({ authMethod, binaryPath: "/opt/awake/bin/agy" })).toEqual(["binaryPath"]);
     // Any other build keeps the CLI on T3 Code's own sign-in, so its fields stay.
-    expect(keys({ binaryPath: "/opt/awake/bin/agy" }, false)).toEqual([
+    expect(keys({ authMethod, binaryPath: "/opt/awake/bin/agy" }, false)).toEqual([
       "authMethod",
       "apiKey",
       "gcpProject",
       "gcpLocation",
       "binaryPath",
     ]);
-    expect(keys({ binaryPath: "/release/agy_acp_server.par" })).toEqual([
+    expect(keys({ authMethod, binaryPath: "/release/agy_acp_server.par" })).toEqual([
       "authMethod",
       "apiKey",
       "gcpProject",
       "gcpLocation",
       "binaryPath",
     ]);
-    expect(keys({})).toEqual(["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"]);
+    expect(keys({ authMethod })).toEqual([
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+    ]);
   });
 
   it("preserves unknown config keys while omitting empty configurable fields", () => {
@@ -77,6 +85,41 @@ describe("ProviderSettingsForm helpers", () => {
     );
 
     expect(next).toEqual({ forkOwned: 1 });
+  });
+
+  it("shows Antigravity credential fields only for the sign-in methods that read them, or while set", () => {
+    const antigravity = providerClients.get(ProviderDriverKind.make("antigravity"));
+    expect(antigravity).toBeDefined();
+    const keysFor = (value?: unknown) =>
+      deriveProviderSettingsFields(antigravity!, value).map((field) => field.key);
+
+    expect(keysFor({})).toEqual(["authMethod", "binaryPath"]);
+    expect(
+      keysFor({
+        authMethod: "oauth-personal",
+        apiKey: { provider: "vault", reference: "antigravity" },
+        gcpLocation: "us-central1",
+      }),
+    ).toEqual(["authMethod", "apiKey", "gcpLocation", "binaryPath"]);
+    expect(keysFor({ authMethod: "oauth-business" })).toEqual([
+      "authMethod",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+    ]);
+    expect(keysFor({ authMethod: "gemini-api-key" })).toEqual([
+      "authMethod",
+      "apiKey",
+      "binaryPath",
+    ]);
+    expect(keysFor({ authMethod: "agent-platform" })).toEqual([
+      "authMethod",
+      "apiKey",
+      "gcpProject",
+      "gcpLocation",
+      "binaryPath",
+    ]);
+    expect(keysFor()).toEqual(["authMethod", "apiKey", "gcpProject", "gcpLocation", "binaryPath"]);
   });
 
   it("does not store a text value its field's schema rejects", () => {

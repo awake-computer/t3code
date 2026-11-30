@@ -26,10 +26,10 @@ describe("getProviderStatusMessage in Awake's build", () => {
       skills: [],
       slashCommands: [],
     };
-    expect(getProviderStatusMessage(signedOut, true)).toBe(
+    expect(getProviderStatusMessage(signedOut, undefined, true)).toBe(
       "Sign in to Claude Code in Terminal, then come back here.",
     );
-    expect(getProviderStatusMessage(signedOut, false)).toBe(signedOut.message);
+    expect(getProviderStatusMessage(signedOut, undefined, false)).toBe(signedOut.message);
   });
 });
 

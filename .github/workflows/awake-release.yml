@@ -26,7 +26,7 @@ concurrency:
 env:
   # The upstream release `awake` is built on. A release tag must name it, and the runtime install's
   # 14-day rule counts from the day it was published.
-  AWAKE_UPSTREAM_VERSION: 0.1.10
+  AWAKE_UPSTREAM_VERSION: 0.1.13
 
 jobs:
   preflight:

@@ -16,12 +16,12 @@ import {
 import { ComposerFooterModeControls, ComposerPermissionsSection } from "./ComposerFooterControls";
 import { ComposerPickerFooter } from "./ComposerModelEffort";
 import {
+  resolveRuntimeModeOption,
   resolveRuntimeModeOptions,
-  runtimeModeConfig,
   runtimeModeOptions,
 } from "./runtimeModeConfig";
 
-const options = runtimeModeOptions.map((mode) => ({ mode, ...runtimeModeConfig[mode] }));
+const options = runtimeModeOptions.map((mode) => resolveRuntimeModeOption(mode));
 const supervisedOnly: ManagedPolicySummary = {
   organization: "Example Corp",
   lockedSettings: [],
@@ -226,6 +226,8 @@ function ContextPermissions() {
       environmentId={null}
       runtimeMode={mode}
       supportedRuntimeModes={["approval-required", "full-access"]}
+      instanceId={undefined}
+      cwd={null}
       onRuntimeModeChange={setMode}
     />
   );

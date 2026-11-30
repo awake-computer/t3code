@@ -5,16 +5,18 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { memo, useRef, useState, useSyncExternalStore } from "react";
 import { InfoIcon, TerminalIcon, XIcon } from "lucide-react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button, InlineButton } from "../ui/button";
+import { m, type MessageResolver } from "../../i18n/messages";
 import { formatProviderDriverKindLabel } from "../../providerModels";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RefreshIcon } from "../ui/refresh-icon";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { IS_AWAKE_BRAND } from "../../branding";
 import { awakeSignInCommand, offersAwakeSignIn } from "../../awakeSignIn";
 import { CommandBlock } from "../CommandBlock";
@@ -103,7 +105,12 @@ export function hasProviderSetup(status: ServerProvider): boolean {
   );
 }
 
-export function getProviderStatusMessage(status: ServerProvider, awake = IS_AWAKE_BRAND): string {
+/** Components pass `useMessages()` so the message follows a language switch. */
+export function getProviderStatusMessage(
+  status: ServerProvider,
+  resolve: MessageResolver = m,
+  awake = IS_AWAKE_BRAND,
+): string {
   if (
     status.auth.status !== "unauthenticated" &&
     status.compatibilityAdvisory?.status === "broken" &&
@@ -114,25 +121,31 @@ export function getProviderStatusMessage(status: ServerProvider, awake = IS_AWAK
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   // Ahead of the server's own words, which name a sign-in a box's agents don't use.
   if (awake && status.auth.status === "unauthenticated") {
-    return `Sign in to ${providerName} in Terminal, then come back here.`;
+    return resolve(
+      msg("Sign in to {provider} in Terminal, then come back here.", { provider: providerName }),
+    );
   }
   if (status.message) return status.message;
   if (!status.installed && hasProviderSetup(status)) {
-    return `Open provider setup to install ${formatProviderDriverKindLabel(status.driver)} on this environment.`;
+    return resolve(
+      msg("Open provider setup to install {provider} on this environment.", {
+        provider: formatProviderDriverKindLabel(status.driver),
+      }),
+    );
   }
   if (status.auth.status === "unauthenticated") {
     if (hasProviderSetup(status)) {
       return status.driver === "antigravity"
-        ? "Open provider setup to sign in with Google."
-        : "Open provider setup to sign in.";
+        ? resolve(msg("Open provider setup to sign in with Google."))
+        : resolve(msg("Open provider setup to sign in."));
     }
-    return "Sign in via the CLI to authenticate again.";
+    return resolve(msg("Sign in via the CLI to authenticate again."));
   }
   return status.status === "ready"
-    ? "No models are available for this provider."
+    ? resolve(msg("No models are available for this provider."))
     : status.status === "error"
-      ? `${providerName} provider is unavailable.`
-      : `${providerName} provider has limited availability.`;
+      ? resolve(msg("{provider} provider is unavailable.", { provider: providerName }))
+      : resolve(msg("{provider} provider has limited availability.", { provider: providerName }));
 }
 
 export const ProviderStatusBanner = memo(function ProviderStatusBanner({
@@ -149,6 +162,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   onSignIn?: (status: ServerProvider) => Promise<void>;
   status: ServerProvider | null;
 }) {
+  const gt = useGT();
+  const messages = useMessages();
   const canRefresh = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     label: "Refresh provider status",
@@ -190,10 +205,18 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
   const incompatible = getIncompatibleVersion(status);
   const title = isUnauthenticated
-    ? `${providerName} is unauthenticated`
+    ? gt("{provider} is unauthenticated", { provider: providerName })
     : incompatible
-      ? `${providerName} ${status.version ?? ""} is ${incompatible.status === "broken" ? "known to be broken" : "unsupported"}`
-      : `${providerName} provider status`;
+      ? incompatible.status === "broken"
+        ? gt("{provider} {version} is known to be broken", {
+            provider: providerName,
+            version: status.version ?? "",
+          })
+        : gt("{provider} {version} is unsupported", {
+            provider: providerName,
+            version: status.version ?? "",
+          })
+      : gt("{provider} provider status", { provider: providerName });
   const signInCommand =
     isUnauthenticated && serverConfig !== null
       ? awakeSignInCommand(status, serverConfig.settings, serverConfig.environment.platform.os)
@@ -206,8 +229,10 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   const message =
     incompatible?.message ??
     (signsInHere
-      ? `Sign in opens a terminal here and runs ${providerName}'s own login.`
-      : getProviderStatusMessage(status));
+      ? gt("Sign in opens a terminal here and runs {provider}'s own login.", {
+          provider: providerName,
+        })
+      : getProviderStatusMessage(status, messages));
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
   // Awake's build signs agents in with their own CLI, so it offers no provider setup for it.
@@ -225,47 +250,56 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
         <AlertTitle>{title}</AlertTitle>
         <AlertDescription>
           <div className="flex flex-col gap-2">
-            <Tooltip>
-              <TooltipTrigger render={<div className="line-clamp-3" />}>{message}</TooltipTrigger>
-              <TooltipPopup side="top" className="whitespace-pre-wrap">
-                {message}
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={<div className="line-clamp-3" />}
+              label={message}
+              className="whitespace-pre-wrap"
+            >
+              {message}
+            </SharedTooltipTrigger>
             {signInCommand === undefined ? null : <CommandBlock command={signInCommand} />}
             <div className="flex flex-wrap items-center justify-end gap-3">
               {onOpenProviderSetup && offersSetup ? (
                 <InlineButton onClick={() => onOpenProviderSetup(status.instanceId)}>
-                  Open provider setup
+                  <T>Open provider setup</T>
                 </InlineButton>
               ) : null}
               {signsInHere ? (
                 <Button
-                  aria-label={`Sign in to ${providerName}`}
+                  aria-label={gt("Sign in to {provider}", { provider: providerName })}
                   disabled={isSigningIn}
                   onClick={() => void signIn()}
                   size="xs"
                   variant="outline"
                 >
                   <TerminalIcon />
-                  Sign in
+                  <T>Sign in</T>
                 </Button>
               ) : null}
               <Button
-                aria-label={`Refresh ${providerName} provider status`}
+                aria-label={gt("Refresh {provider} provider status", { provider: providerName })}
                 disabled={!canRefresh || isRefreshing}
                 onClick={() => void refresh()}
                 size="xs"
                 variant="outline"
               >
                 <RefreshIcon />
-                {isRefreshing ? "Refreshing..." : "Refresh"}
+                {isRefreshing ? gt("Refreshing...") : gt("Refresh")}
               </Button>
             </div>
           </div>
         </AlertDescription>
         <AlertAction>
           <Button
-            aria-label={`Dismiss ${providerName} provider ${status.status}`}
+            aria-label={
+              status.status === "error"
+                ? gt("Dismiss {provider} provider error", { provider: providerName })
+                : status.status === "warning"
+                  ? gt("Dismiss {provider} provider warning", { provider: providerName })
+                  : status.status === "ready"
+                    ? gt("Dismiss {provider} provider ready", { provider: providerName })
+                    : gt("Dismiss {provider} provider disabled", { provider: providerName })
+            }
             onClick={onDismiss}
             size="icon-xs"
             variant="ghost-muted"

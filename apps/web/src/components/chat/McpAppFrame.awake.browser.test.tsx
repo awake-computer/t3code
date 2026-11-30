@@ -1,12 +1,15 @@
 import { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
+import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
+
 import "~/index.css";
 import { render } from "../../../test/render";
 
-const APP_HTML = `<script>
+// Served as the server serves an app: without the document bootstrap the frame gets no bridge.
+const APP_HTML = injectMcpAppDocumentBootstrap(`<script>
 parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
-</script>`;
+</script>`);
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   useLongLivedAssetUrl: () => ({

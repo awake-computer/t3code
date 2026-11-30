@@ -5,11 +5,13 @@ import {
   managedEditorUrl,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
+import { msg } from "gt-react";
 import { useEffect } from "react";
 
 import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
+import { m } from "../../i18n/messages";
 import { announce } from "../../lib/announce";
 import {
   openManagedEditorUrl,
@@ -104,7 +106,7 @@ export function useOpenFavoriteEditorShortcut({
         });
         if (url === undefined) return;
         void openRemoteEditorUrl(url).then((opened) => {
-          if (opened) announce(`Opened in ${label}`);
+          if (opened) announce(m(msg("Opened in {editor}", { editor: label })));
         });
         return;
       }
@@ -115,7 +117,7 @@ export function useOpenFavoriteEditorShortcut({
           editor: preferredEditor,
         },
       }).then((result) => {
-        if (result._tag === "Success") announce(`Opened in ${label}`);
+        if (result._tag === "Success") announce(m(msg("Opened in {editor}", { editor: label })));
       });
     };
     window.addEventListener("keydown", handler);
