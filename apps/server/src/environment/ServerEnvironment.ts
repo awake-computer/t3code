@@ -274,7 +274,8 @@ export const make = Effect.gen(function* () {
       serverResolvedCommandContext: true,
       threadStop: true,
       ...(hostPlatform === "win32" ? {} : { localServerStop: true }),
-      previewTunnelSetting: true,
+      // Awake's build serves no preview tunnel, so it offers no switch for one.
+      ...(ServerConfig.awakeBuild ? {} : { previewTunnelSetting: true }),
       environmentIcon: true,
       projectCloneTracking: true,
       projectOrganization: true,
@@ -306,7 +307,8 @@ export const make = Effect.gen(function* () {
       mcpHostedApproval: true,
       shellThreadFamilies: true,
       shellOlderSettled: true,
-      agentFeedback: true,
+      // Agent feedback sends through telemetry, which Awake's build keeps off.
+      ...(ServerConfig.awakeBuild ? {} : { agentFeedback: true }),
     },
   };
 

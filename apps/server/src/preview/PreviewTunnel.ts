@@ -16,10 +16,22 @@ import type * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import { awakeBuild } from "../config.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 
 const PREVIEW_TUNNEL_ROUTE = "/api/preview/tunnel";
+
+/**
+ * Whether the tunnel serves. Never in Awake's build: Awake's gateway is a box's one door, and the
+ * tunnel would serve the box's loopback ports on Chat's origin, around previews' own rules.
+ */
+export function previewTunnelServes(
+  config: Parameters<typeof allowsPreviewTunnel>[0],
+  awake = awakeBuild,
+): boolean {
+  return !awake && allowsPreviewTunnel(config);
+}
 /**
  * Marks a refusal about the port itself, so a client can tell "nothing listens there" from a proxy
  * in front of the environment answering 502 because the environment is down.
@@ -81,7 +93,7 @@ const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettingsService;
   const managedPolicy = serverSettings.managedPolicy;
   const allowedBy = (settings: { readonly enablePreviewTunnel: boolean }) =>
-    allowsPreviewTunnel({ settings, managedPolicy });
+    previewTunnelServes({ settings, managedPolicy });
   // Unreadable settings fail closed: the tunnel is raw TCP into the host.
   const enabled = serverSettings.getSettings.pipe(
     Effect.map(allowedBy),
