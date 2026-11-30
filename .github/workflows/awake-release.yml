@@ -169,8 +169,10 @@ jobs:
       - name: Install browser secret helper build libraries
         run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
 
+      # Two packages at a time, where release.yml runs four: GitHub's standard runner has half the
+      # cores of upstream's, and four at once ran upstream's megabyte approval-text test past 5 s.
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test
+        run: vp run --parallel --concurrency-limit 2 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test
 
   test_web:
     name: Release web tests ${{ matrix.shard }}
