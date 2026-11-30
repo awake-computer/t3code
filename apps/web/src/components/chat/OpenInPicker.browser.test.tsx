@@ -281,8 +281,9 @@ describe("managed editor page", () => {
     await act(async () => screen.rerender(<FavoriteEditorFallback />));
     expect((await pressOpenFavorite()).defaultPrevented).toBe(true);
     expect(state.openPage).toHaveBeenCalledWith(expect.stringContaining("path=%2Fwork%2Fproject"));
-    // The announcer's queue outlives a test, so speak it here and leave its regions empty.
-    await act(async () => vi.runAllTimers());
+    // The announcer's queue outlives a test, so speak it here, before the announcer clears what
+    // it spoke, and leave its regions empty.
+    await act(async () => vi.advanceTimersByTime(250));
     const regions = [...document.querySelectorAll('body > [aria-live="polite"]')];
     expect(regions.map((region) => region.textContent).join("")).toContain("Opened in IDE");
     for (const region of regions) region.textContent = "";

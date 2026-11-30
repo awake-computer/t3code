@@ -358,7 +358,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         const error = squashAtomCommandFailure(openResult);
         setThreadError(
           activeThreadId,
-          error instanceof Error ? error.message : "Could not open a terminal to sign in.",
+          error instanceof Error ? error.message : m(msg("Could not open a terminal to sign in.")),
         );
       }
       return null;
@@ -372,7 +372,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         const error = squashAtomCommandFailure(writeResult);
         setThreadError(
           activeThreadId,
-          error instanceof Error ? error.message : `Could not run ${command}.`,
+          error instanceof Error ? error.message : m(msg("Could not run {command}.", { command })),
         );
       }
       return null;

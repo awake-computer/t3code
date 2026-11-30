@@ -1,3 +1,5 @@
+import { T } from "gt-react";
+
 import { type AwakeBoxBanner, type AwakeBoxState, awakeLinkTarget } from "../../awakeBoxState";
 import { Button } from "../ui/button";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
@@ -23,7 +25,7 @@ export function withAwakeBox(
     actions: (
       <>
         <Button size="xs" variant="ghost" render={link}>
-          Open in Awake
+          <T>Open in Awake</T>
         </Button>
         {item.actions}
       </>

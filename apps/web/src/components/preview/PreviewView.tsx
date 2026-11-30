@@ -388,7 +388,11 @@ export function PreviewView({
     if (inTab) return handleOpenServerUrl(link.url);
     const result = await openUrlInPreview({ threadRef, url: link.url, openPreview: open });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      toastManager.add({ type: "error", title: "Could not open the link", description: link.url });
+      toastManager.add({
+        type: "error",
+        title: m(msg("Could not open the link")),
+        description: link.url,
+      });
     }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hands the console's link to the box's browser once this view holds the tab, or after a timer

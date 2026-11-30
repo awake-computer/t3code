@@ -94,7 +94,7 @@ export function useOpenFavoriteEditorShortcut({
           host: remote.host,
         });
         void openManagedEditorUrl(url).then((opened) => {
-          if (opened) announce(`Opened in ${remote.label ?? label}`);
+          if (opened) announce(m(msg("Opened in {editor}", { editor: remote.label ?? label })));
         });
         return;
       }
