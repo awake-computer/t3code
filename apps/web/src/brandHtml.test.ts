@@ -20,10 +20,12 @@ describe("brandIndexHtml", () => {
 
   it("leaves the page one inline script, which the release moves into a file", async () => {
     const html = await NodeFSP.readFile(new URL("../index.html", import.meta.url), "utf8");
-    expect(html.split("<script>").length - 1).toBe(2);
+    expect(html.split("<script>").length - 1).toBe(3);
     const branded = brandIndexHtml(html);
     expect(branded.split("<script>").length - 1).toBe(1);
     expect(branded).not.toContain("desktopBridge?.getAppBranding");
+    expect(branded).not.toContain("getDatabaseMigrationProgress");
+    expect(branded).toContain('<p id="boot-shell-progress"');
   });
 
   it("refuses a page it cannot brand whole", () => {

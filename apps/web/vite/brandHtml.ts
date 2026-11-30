@@ -57,9 +57,22 @@ function awakeReplacements(): ReadonlyArray<readonly [string, string]> {
   ];
 }
 
+// The boot screen's database migration progress, which only the desktop app's preload reports.
+// Awake's build leaves it out with the title script.
+function withoutDesktopMigrationScript(html: string): string {
+  const scripts = html.match(/ {4}<script>\n[\s\S]*?\n {4}<\/script>\n/g) ?? [];
+  const [migration, ...others] = scripts.filter((script) =>
+    script.includes("window.desktopBridge?.getDatabaseMigrationProgress"),
+  );
+  if (migration === undefined || others.length > 0) {
+    throw new Error("brand-html: index.html should hold one migration progress script.");
+  }
+  return html.replace(migration, () => "");
+}
+
 /** Awake's name, mark and grounds on the page shown before the app mounts. */
 export function brandIndexHtml(html: string): string {
-  let branded = html;
+  let branded = withoutDesktopMigrationScript(html);
   for (const [from, to] of awakeReplacements()) {
     // Exactly once each, so a changed index.html fails the build rather than ship half branded.
     if (branded.split(from).length !== 2) {
