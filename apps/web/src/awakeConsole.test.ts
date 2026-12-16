@@ -9,10 +9,13 @@ import {
   consoleThemeMessage,
   isBoxLocalLink,
   isSessionEndedAnswer,
+  isSignedOutAnswer,
   LANDING_WAIT_MS,
   leftTheIndex,
+  SESSION_CHECK_MS,
   SESSION_ENDED_MESSAGE,
   takeBootTheme,
+  watchSessionEnd,
 } from "./awakeConsole";
 
 const consoleOrigin = "https://app.awake.computer";
@@ -45,6 +48,14 @@ describe("protocol v1 with Awake's console", () => {
     expect(isSessionEndedAnswer(401, '{"code":"stream.session_ended"}')).toBe(true);
     expect(isSessionEndedAnswer(403, '{"code":"stream.not_allowed"}')).toBe(false);
     expect(isSessionEndedAnswer(200, "stream.session_ended")).toBe(false);
+    // Once the browser lets the ended session's cookie go, the gateway hears no sign-in at all.
+    const page = '<span class="code" id="code">stream.open_from_awake</span>';
+    expect(isSignedOutAnswer(403, page)).toBe(true);
+    expect(isSignedOutAnswer(403, '<span class="code" id="code">stream.not_allowed</span>')).toBe(
+      false,
+    );
+    expect(isSignedOutAnswer(401, page)).toBe(false);
+    expect(isSignedOutAnswer(200, page)).toBe(false);
     expect(SESSION_ENDED_MESSAGE).toEqual({
       awake: "chat",
       state: "failed",
@@ -148,6 +159,133 @@ describe("protocol v1 with Awake's console", () => {
     expect(page("https://github.com/awake-computer")).toBe("https://github.com");
     for (const url of [null, undefined, "", "about:blank", "file:///a.html", "pricing"]) {
       expect(page(url)).toBe("");
+    }
+  });
+});
+
+describe("watching the box's connection for the gateway's end of the session", () => {
+  const watching = (answer: () => Promise<boolean>, hidden: () => boolean = () => false) => {
+    const asked = { count: 0 };
+    const ended = vi.fn();
+    const watch = watchSessionEnd({
+      check: () => {
+        asked.count += 1;
+        return answer();
+      },
+      ended,
+      hidden,
+      setTimeout: (run, ms) => setTimeout(run, ms),
+      clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    });
+    return { asked, ended, watch };
+  };
+  const inTurn =
+    (...answers: boolean[]) =>
+    () =>
+      Promise.resolve(answers.shift() ?? false);
+
+  it("asks as the connection drops, then every 15 s while it stays down, and says so once", async () => {
+    vi.useFakeTimers();
+    try {
+      const { asked, ended, watch } = watching(inTurn(false, false, true));
+      // Down from the start is no drop: nothing was ever signed in to end.
+      watch.connected(false);
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_MS * 3);
+      expect(asked.count).toBe(0);
+      watch.connected(true);
+      watch.connected(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked.count).toBe(1);
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_MS - 1);
+      expect(asked.count).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(asked.count).toBe(2);
+      expect(ended).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_MS);
+      expect(asked.count).toBe(3);
+      expect(ended).toHaveBeenCalledOnce();
+      watch.connected(true);
+      watch.connected(false);
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_MS * 3);
+      expect(asked.count).toBe(3);
+      expect(ended).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops asking once the connection is back, and minds no answer that comes after", async () => {
+    vi.useFakeTimers();
+    try {
+      let settle: (ended: boolean) => void = () => {};
+      const { asked, ended, watch } = watching(
+        () => new Promise<boolean>((resolve) => (settle = resolve)),
+      );
+      watch.connected(true);
+      watch.connected(false);
+      expect(asked.count).toBe(1);
+      watch.connected(true);
+      settle(true);
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_MS * 3);
+      expect(ended).not.toHaveBeenCalled();
+      expect(asked.count).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks only while the tab shows, and at once as it shows again", async () => {
+    vi.useFakeTimers();
+    try {
+      let hidden = true;
+      const { asked, ended, watch } = watching(inTurn(true), () => hidden);
+      watch.connected(true);
+      watch.shown();
+      watch.connected(false);
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_MS * 4);
+      expect(asked.count).toBe(0);
+      hidden = false;
+      watch.shown();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(asked.count).toBe(1);
+      expect(ended).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts an ask that fails as no end, and asks again", async () => {
+    vi.useFakeTimers();
+    try {
+      const answers = [Promise.reject(new TypeError("Failed to fetch")), Promise.resolve(true)];
+      const { asked, ended, watch } = watching(() => answers.shift() ?? Promise.resolve(false));
+      watch.connected(true);
+      watch.connected(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ended).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_MS);
+      expect(asked.count).toBe(2);
+      expect(ended).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks nothing once stopped", async () => {
+    vi.useFakeTimers();
+    try {
+      const { asked, ended, watch } = watching(inTurn(false, true));
+      watch.connected(true);
+      watch.connected(false);
+      await vi.advanceTimersByTimeAsync(0);
+      watch.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      watch.shown();
+      await vi.advanceTimersByTimeAsync(SESSION_CHECK_MS * 3);
+      expect(asked.count).toBe(1);
+      expect(ended).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
     }
   });
 });

@@ -12,7 +12,8 @@ import { AsyncResult } from "effect/reactivity";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronRightIcon } from "lucide-react";
 
-import { APP_VERSION } from "~/branding";
+import { APP_BASE_NAME, APP_VERSION, IS_AWAKE_BRAND } from "~/branding";
+import { resolvingAppName, withAppName } from "~/branding.logic";
 import { environmentCatalog } from "~/connection/catalog";
 import { type EnvironmentPresentation, useRelayEnvironmentDiscovery } from "~/state/environments";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
@@ -28,7 +29,9 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
  * the headline do not re-render on every attempt.
  */
 export function useConnectionDiagnosis(environment: EnvironmentPresentation) {
-  const m = useMessages();
+  const messages = useMessages();
+  // Awake's build names itself Awake Chat where the diagnosis's words name T3 Code.
+  const m = IS_AWAKE_BRAND ? resolvingAppName(messages, APP_BASE_NAME) : messages;
   const environmentId = environment.environmentId;
   const state = AsyncResult.getOrElse(
     useAtomValue(environmentCatalog.stateAtom(environmentId)),
@@ -218,7 +221,7 @@ export function ConnectionDiagnosisPanel({
           variant="outline"
           onClick={() => {
             const text = connectionDiagnosisText(hostLabel, diagnosis);
-            copyToClipboard(text, undefined);
+            copyToClipboard(IS_AWAKE_BRAND ? withAppName(text, APP_BASE_NAME) : text, undefined);
           }}
         >
           <T>Copy diagnostics</T>

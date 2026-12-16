@@ -1,3 +1,5 @@
+import type { MessageResolver } from "./i18n/messages";
+
 const NIGHTLY_SERVER_VERSION_PATTERN = /^[^-+]+-(?:nightly|preview)\.\d{8}\.\d+$/;
 
 export function formatAppDisplayName(input: {
@@ -93,4 +95,20 @@ export function resolveWindowTitle(input: {
         : `${projectTitle} / ${threadTitle}`;
   const title = status ? `${status}: ${context}` : context;
   return input.desktop ? title : `${title} - ${input.appDisplayName}`;
+}
+
+/** `text` naming the app `name` where T3 Code's own words name T3 Code. */
+export function withAppName(text: string, name: string): string {
+  return text.replaceAll("T3 Code", name);
+}
+
+/**
+ * `resolve`, naming the app `name` where the words it resolves name T3 Code: Awake's build names
+ * itself Awake Chat so in the connection's diagnosis, whose words client-runtime keeps.
+ */
+export function resolvingAppName(resolve: MessageResolver, name: string): MessageResolver {
+  return ((message, options) => {
+    const text = resolve(message, options);
+    return typeof text === "string" ? withAppName(text, name) : text;
+  }) as MessageResolver;
 }

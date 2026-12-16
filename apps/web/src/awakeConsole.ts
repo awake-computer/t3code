@@ -255,6 +255,97 @@ export function isSessionEndedAnswer(status: number, body: string): boolean {
   return status === 401 && body.includes("stream.session_ended");
 }
 
+/**
+ * Whether an answer from the box's host is the gateway's for a tab with no sign-in it takes: its page
+ * to open Chat from Awake, as once the browser has let an ended session's cookie go.
+ */
+export function isSignedOutAnswer(status: number, body: string): boolean {
+  return status === 403 && body.includes("stream.open_from_awake");
+}
+
+/** How long Chat waits to ask the gateway again while the box's connection stays down. */
+export const SESSION_CHECK_MS = 15_000;
+
+/** What watchSessionEnd needs: its ask, what to do once the answer says so, and the page's timers. */
+export interface SessionWatchDeps {
+  /** Whether the gateway has ended this tab's session. */
+  readonly check: () => Promise<boolean>;
+  /** It has: called once. */
+  readonly ended: () => void;
+  readonly hidden: () => boolean;
+  readonly setTimeout: (run: () => void, ms: number) => unknown;
+  readonly clearTimeout: (handle: unknown) => void;
+}
+
+export interface SessionWatch {
+  /** Each change of whether the box's connection is up. */
+  connected(up: boolean): void;
+  /** The tab shows again: it asks at once while the connection is down. */
+  shown(): void;
+  stop(): void;
+}
+
+/**
+ * Watches the box's connection for the gateway ending its session. Once the connection drops, it
+ * asks at once, then every SESSION_CHECK_MS while the connection stays down and the tab shows, and as
+ * the tab shows again: the first ask can come while the gateway still takes a cookie whose life just
+ * ended, since its verifier allows a little skew, and a computer that slept asks only once it wakes.
+ */
+export function watchSessionEnd(deps: SessionWatchDeps): SessionWatch {
+  let up = false;
+  let done = false;
+  let asking = false;
+  let timer: unknown = null;
+  const cancel = () => {
+    if (timer !== null) deps.clearTimeout(timer);
+    timer = null;
+  };
+  const later = () => {
+    timer = deps.setTimeout(ask, SESSION_CHECK_MS);
+  };
+  const answered = (isEnded: boolean) => {
+    asking = false;
+    if (done || up) return;
+    if (!isEnded) {
+      later();
+      return;
+    }
+    done = true;
+    deps.ended();
+  };
+  function ask(): void {
+    timer = null;
+    if (done || up) return;
+    if (deps.hidden()) {
+      later();
+      return;
+    }
+    asking = true;
+    void deps.check().then(answered, () => answered(false));
+  }
+  return {
+    connected(now) {
+      if (done) return;
+      const dropped = up && !now;
+      up = now;
+      if (now) cancel();
+      else if (dropped && !asking) {
+        cancel();
+        ask();
+      }
+    },
+    shown() {
+      if (done || up || asking || timer === null) return;
+      cancel();
+      ask();
+    },
+    stop() {
+      done = true;
+      cancel();
+    },
+  };
+}
+
 /** The console's theme applies only while the appearance setting is Match Awake. */
 function applyConsoleTheme(theme: ConsoleTheme): void {
   try {
@@ -264,18 +355,51 @@ function applyConsoleTheme(theme: ConsoleTheme): void {
   }
 }
 
+/**
+ * Whether the gateway has ended this tab's session: it says so, or, once the browser has let the
+ * session's cookie go, it hears no sign-in at all. Either way nothing in this page can sign in again.
+ */
 async function sessionEnded(): Promise<boolean> {
   try {
     const answer = await fetch("/", { credentials: "same-origin", cache: "no-store" });
-    return isSessionEndedAnswer(answer.status, await answer.text());
+    const body = await answer.text();
+    return isSessionEndedAnswer(answer.status, body) || isSignedOutAnswer(answer.status, body);
   } catch {
     return false;
   }
 }
 
+/** Tells each primary environment's watch whether its connection is up, and the tab's shows. */
+function watchPrimaryConnection(start: () => SessionWatch): void {
+  let current: SessionWatch | null = null;
+  let unwatch = () => {};
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") current?.shown();
+  });
+  appAtomRegistry.subscribe(
+    primaryEnvironmentIdAtom,
+    (environmentId: EnvironmentId | null) => {
+      unwatch();
+      current?.stop();
+      current = null;
+      unwatch = () => {};
+      if (environmentId === null) return;
+      const watch = start();
+      current = watch;
+      unwatch = appAtomRegistry.subscribe(
+        environmentPresentations.presentationAtom(environmentId),
+        (presentation) => watch.connected(presentation?.connection.phase === "connected"),
+        { immediate: true },
+      );
+    },
+    { immediate: true },
+  );
+}
+
 /**
  * Protocol v1 with Awake's console, in Awake's build: the boot fragment's theme, the console's
- * theme messages while embedded, and word to the console when the gateway ends the session.
+ * theme messages while embedded, and word to the console when the gateway ends the session, or in a
+ * tab of its own, a reload.
  * The console's origin comes from the server; without a valid one, nothing is taken or posted.
  */
 export function startAwakeConsoleBridge(): void {
@@ -294,12 +418,32 @@ export function startAwakeConsoleBridge(): void {
   appAtomRegistry.subscribe(primaryServerSettingsAtom, apply);
 
   const parent = window.parent;
-  if (parent === window) return;
+  const framed = parent !== window;
+  const consoleOrigin = () =>
+    awakeConsoleOriginFrom(appAtomRegistry.get(primaryServerConfigAtom)?.awakeConsoleOrigin);
+  // The gateway's end of the session. Framed, Chat tells the console, which draws its own state for
+  // it. In a tab of its own, Chat reloads: the gateway sends the tab back through Awake, which signs
+  // Chat in again, or shows its own page with the way there.
+  watchPrimaryConnection(() =>
+    watchSessionEnd({
+      check: sessionEnded,
+      ended: () => {
+        if (!framed) {
+          window.location.reload();
+          return;
+        }
+        const origin = consoleOrigin();
+        if (origin !== undefined) parent.postMessage(SESSION_ENDED_MESSAGE, origin);
+      },
+      hidden: () => document.visibilityState === "hidden",
+      setTimeout: (run, ms) => window.setTimeout(run, ms),
+      clearTimeout: (handle) => window.clearTimeout(handle as number),
+    }),
+  );
+  if (!framed) return;
   // Only the console frames Chat, as the gateway's frame-ancestors allow, and its sheet is the
   // page's ground, so Match Awake's header takes that ground here (Awake's FDD-0053 §16).
   document.documentElement.setAttribute(FRAMED_ATTRIBUTE, "");
-  const consoleOrigin = () =>
-    awakeConsoleOriginFrom(appAtomRegistry.get(primaryServerConfigAtom)?.awakeConsoleOrigin);
   window.addEventListener("message", (event) => {
     if (event.source !== parent) return;
     const theme = consoleThemeMessage(event, consoleOrigin());
@@ -307,31 +451,4 @@ export function startAwakeConsoleBridge(): void {
     latestTheme = theme;
     apply();
   });
-
-  let reported = false;
-  let connected = false;
-  let unwatch = () => {};
-  const reportIfEnded = () => {
-    void sessionEnded().then((ended) => {
-      const origin = consoleOrigin();
-      if (!ended || reported || origin === undefined) return;
-      reported = true;
-      parent.postMessage(SESSION_ENDED_MESSAGE, origin);
-    });
-  };
-  const watch = (environmentId: EnvironmentId | null) => {
-    unwatch();
-    connected = false;
-    if (environmentId === null) return;
-    unwatch = appAtomRegistry.subscribe(
-      environmentPresentations.presentationAtom(environmentId),
-      (presentation) => {
-        const now = presentation?.connection.phase === "connected";
-        if (connected && !now && !reported) reportIfEnded();
-        connected = now;
-      },
-      { immediate: true },
-    );
-  };
-  appAtomRegistry.subscribe(primaryEnvironmentIdAtom, watch, { immediate: true });
 }
