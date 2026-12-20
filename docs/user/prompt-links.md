@@ -39,3 +39,7 @@ T3 Code strips invisible characters (such as zero-width and hidden tag character
 ## Share a thread
 
 **Copy thread** copies a link (`https://app.t3.codes/threads/<environment>/<thread>`) that opens in T3 Code on desktop, web, or mobile and pastes into any composer as a thread chip. Only someone connected to the machine running that thread can view it.
+
+## In Awake's build
+
+Awake's console can hand Awake Chat a prompt, as **Ask an agent** on a box's resources card does. Chat opens a new thread in your Home project, or without a project if you have none, and puts the prompt in its composer, as it does a link's: it never sends the prompt or changes your permission mode, branch, or worktree. Read it, change it if you like, and send it.

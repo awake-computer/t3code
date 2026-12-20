@@ -1,10 +1,18 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import { type LinkedPrompt, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shared/promptLinks";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   AWAKE_BROWSER_PATH,
+  awakeHomeProject,
   BROWSER_READY_MESSAGE,
   browserPageMessage,
+  COMPOSE_FAILED_MESSAGE,
+  COMPOSE_PLACED_MESSAGE,
+  COMPOSE_READY_MESSAGE,
   consoleBrowserLink,
+  consoleCompose,
+  consoleComposePrompt,
   consoleShownMessage,
   consoleThemeMessage,
   isBoxLocalLink,
@@ -160,6 +168,194 @@ describe("protocol v1 with Awake's console", () => {
     for (const url of [null, undefined, "", "about:blank", "file:///a.html", "pricing"]) {
       expect(page(url)).toBe("");
     }
+  });
+});
+
+describe("the console's prompt for a new thread", () => {
+  const promptFrom = (origin: string, data: unknown) =>
+    consoleComposePrompt({ origin, data }, consoleOrigin);
+  const v1 = (text: unknown) => ({ awake: "chat", compose: { text } });
+
+  it("takes a prompt only from exactly the console, in v1's shape and a prompt link's length", () => {
+    expect(promptFrom(consoleOrigin, v1("Free some space."))).toEqual({
+      text: "Free some space.",
+      hiddenCharacters: 0,
+    });
+    expect(promptFrom("https://other.example", v1("Free some space."))).toBeUndefined();
+    expect(promptFrom(`${consoleOrigin}.other.example`, v1("Free some space."))).toBeUndefined();
+    expect(promptFrom("http://app.awake.computer", v1("Free some space."))).toBeUndefined();
+    // With no console origin from the server, no message counts.
+    const message = { origin: consoleOrigin, data: v1("Free some space.") };
+    expect(consoleComposePrompt(message, undefined)).toBeUndefined();
+    for (const data of [
+      { compose: { text: "Free some space." } },
+      { awake: "chat", compose: "Free some space." },
+      { awake: "chat", compose: { prompt: "Free some space." } },
+      { awake: "chat", compose: null },
+      v1(42),
+      COMPOSE_READY_MESSAGE,
+      "Free some space.",
+      null,
+    ]) {
+      expect(promptFrom(consoleOrigin, data)).toBeUndefined();
+    }
+    const longest = "a".repeat(PROMPT_LINK_MAX_PROMPT_LENGTH);
+    expect(promptFrom(consoleOrigin, v1(longest))?.text).toBe(longest);
+    expect(promptFrom(consoleOrigin, v1(`${longest}a`))).toBeUndefined();
+  });
+
+  it("cleans a prompt as a prompt link's, and refuses one with nothing visible left", () => {
+    expect(promptFrom(consoleOrigin, v1("Free\u200B some\u202E space."))).toEqual({
+      text: "Free some space.",
+      hiddenCharacters: 2,
+    });
+    for (const text of ["\u200B\u200C\uFEFF", "  \n ", ""]) {
+      expect(promptFrom(consoleOrigin, v1(text))).toBeNull();
+    }
+  });
+
+  const composing = (origin: { current: string | undefined } = { current: consoleOrigin }) => {
+    const frame = { name: "console" };
+    const posted: Array<readonly [unknown, string]> = [];
+    const gate = { open: () => {} };
+    const ready = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          gate.open = resolve;
+        }),
+    );
+    const place = vi.fn((_prompt: LinkedPrompt) => Promise.resolve(true));
+    const compose = consoleCompose({
+      console: frame,
+      consoleOrigin: () => origin.current,
+      post: (word, to) => {
+        posted.push([word, to]);
+      },
+      ready,
+      place,
+    });
+    const send = (text: unknown, source: unknown = frame, from = consoleOrigin) =>
+      compose.receive({ source, origin: from, data: v1(text) });
+    return { compose, posted, ready, place, gate, send };
+  };
+
+  it("says once that it takes prompts, as soon as it knows the console's exact origin", () => {
+    const origin = { current: undefined as string | undefined };
+    const { compose, posted } = composing(origin);
+    compose.configChanged();
+    expect(posted).toEqual([]);
+    origin.current = consoleOrigin;
+    compose.configChanged();
+    compose.configChanged();
+    expect(posted).toEqual([[COMPOSE_READY_MESSAGE, consoleOrigin]]);
+    expect(COMPOSE_READY_MESSAGE).toEqual({ awake: "chat", compose: "ready" });
+  });
+
+  it("holds a prompt until Chat can open a thread, then places only the latest", async () => {
+    vi.useFakeTimers();
+    try {
+      const { posted, ready, place, gate, send } = composing();
+      send("Free some space.");
+      send("Free some memory.");
+      await vi.advanceTimersByTimeAsync(LANDING_WAIT_MS);
+      expect(ready).toHaveBeenCalledOnce();
+      expect(place).not.toHaveBeenCalled();
+      expect(posted).toEqual([]);
+      gate.open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(place).toHaveBeenCalledOnce();
+      expect(place).toHaveBeenCalledWith({ text: "Free some memory.", hiddenCharacters: 0 });
+      expect(posted).toEqual([[COMPOSE_PLACED_MESSAGE, consoleOrigin]]);
+      expect(COMPOSE_PLACED_MESSAGE).toEqual({ awake: "chat", compose: "placed" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("places a prompt that comes while another is placed after it, once Chat is ready again", async () => {
+    vi.useFakeTimers();
+    try {
+      const { posted, ready, place, gate, send } = composing();
+      let finish = (_placed: boolean) => {};
+      place.mockImplementationOnce(
+        () =>
+          new Promise<boolean>((resolve) => {
+            finish = resolve;
+          }),
+      );
+      send("Free some space.");
+      gate.open();
+      await vi.advanceTimersByTimeAsync(0);
+      send("Free some memory.");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(place).toHaveBeenCalledOnce();
+      finish(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(ready).toHaveBeenCalledTimes(2);
+      gate.open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(place).toHaveBeenLastCalledWith({ text: "Free some memory.", hiddenCharacters: 0 });
+      expect(posted).toEqual([
+        [COMPOSE_FAILED_MESSAGE, consoleOrigin],
+        [COMPOSE_PLACED_MESSAGE, consoleOrigin],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says a prompt failed when it refuses it or opens no thread, and ignores other frames", async () => {
+    vi.useFakeTimers();
+    try {
+      const { posted, ready, place, gate, send } = composing();
+      send("Free some space.", { name: "another frame" });
+      send("Free some space.", undefined, "https://other.example");
+      send("\u200B\u2060");
+      expect(ready).not.toHaveBeenCalled();
+      expect(posted).toEqual([[COMPOSE_FAILED_MESSAGE, consoleOrigin]]);
+      expect(COMPOSE_FAILED_MESSAGE).toEqual({ awake: "chat", compose: "failed" });
+      place.mockRejectedValueOnce(new Error("No thread opened."));
+      send("Free some space.");
+      gate.open();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(place).toHaveBeenCalledOnce();
+      expect(posted).toEqual([
+        [COMPOSE_FAILED_MESSAGE, consoleOrigin],
+        [COMPOSE_FAILED_MESSAGE, consoleOrigin],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("Home, where the console's prompt opens its thread", () => {
+  const primary = EnvironmentId.make("environment-box");
+  const home = "/home/member";
+  const project = (
+    id: string,
+    fields: Partial<Parameters<typeof awakeHomeProject>[0][number]>,
+  ) => ({
+    id,
+    environmentId: primary,
+    workspaceRoot: home,
+    ...fields,
+  });
+
+  it("is the primary environment's project at the folder its server started in", () => {
+    const homeProject = project("home", {});
+    const app = project("app", { workspaceRoot: `${home}/app` });
+    expect(awakeHomeProject([app, homeProject], primary, home)).toBe(homeProject);
+    const notHome = [
+      project("scratch", { isScratch: true }),
+      project("elsewhere", { environmentId: EnvironmentId.make("environment-laptop") }),
+      project("archived", { archivedAt: "2026-12-01T00:00:00.000Z" }),
+      app,
+    ];
+    // With no Home, the prompt opens a draft without a project, as a link with no repository does.
+    expect(awakeHomeProject(notHome, primary, home)).toBeUndefined();
+    expect(awakeHomeProject([homeProject], null, home)).toBeUndefined();
+    expect(awakeHomeProject([homeProject], primary, undefined)).toBeUndefined();
   });
 });
 

@@ -1,9 +1,18 @@
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   awakeConsoleOriginFrom,
   type DesktopBridge,
   type EnvironmentId,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  type LinkedPrompt,
+  PROMPT_LINK_MAX_PROMPT_LENGTH,
+  sanitizeLinkedPrompt,
+} from "@t3tools/shared/promptLinks";
+import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
+import * as Stream from "effect/Stream";
 
 import { IS_AWAKE_BRAND, MATCH_AWAKE_THEME_ID } from "./branding";
 import { readThemePreference, setAppearanceMode } from "./hooks/useTheme";
@@ -11,6 +20,7 @@ import { appAtomRegistry } from "./rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "./state/primaryEnvironment";
 import { environmentPresentations } from "./state/presentation";
 import { primaryServerConfigAtom, primaryServerSettingsAtom } from "./state/server";
+import { allReachableShellsLiveAtom } from "./state/shell";
 
 export type ConsoleTheme = "light" | "dark" | "system";
 
@@ -250,6 +260,195 @@ export function awakeConsoleBrowserPage(): ConsoleBrowserPage | undefined {
   return consoleBrowserPage;
 }
 
+/** What Chat posts the console once it takes a prompt for a new thread (protocol v1). */
+export const COMPOSE_READY_MESSAGE = { awake: "chat", compose: "ready" } as const;
+
+/** What Chat posts the console once its prompt is in a new thread's draft, or offered there. */
+export const COMPOSE_PLACED_MESSAGE = { awake: "chat", compose: "placed" } as const;
+
+/** What Chat posts the console when it refused the console's prompt or opened no thread for it. */
+export const COMPOSE_FAILED_MESSAGE = { awake: "chat", compose: "failed" } as const;
+
+type ComposeWord =
+  | typeof COMPOSE_READY_MESSAGE
+  | typeof COMPOSE_PLACED_MESSAGE
+  | typeof COMPOSE_FAILED_MESSAGE;
+
+/**
+ * The prompt a message hands Chat for a new thread, only protocol v1's from exactly the console's
+ * origin and no longer than a prompt link's, cleaned as a prompt link's is: null when nothing
+ * visible is left, which Chat refuses.
+ */
+export function consoleComposePrompt(
+  message: { readonly origin: string; readonly data: unknown },
+  consoleOrigin: string | undefined,
+): LinkedPrompt | null | undefined {
+  if (consoleOrigin === undefined || message.origin !== consoleOrigin) return undefined;
+  const { data } = message;
+  if (typeof data !== "object" || data === null) return undefined;
+  const { awake, compose } = data as Record<string, unknown>;
+  if (awake !== "chat" || typeof compose !== "object" || compose === null) return undefined;
+  const { text } = compose as Record<string, unknown>;
+  if (typeof text !== "string" || text.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return undefined;
+  const prompt = sanitizeLinkedPrompt(text);
+  return prompt.text.length > 0 ? prompt : null;
+}
+
+/**
+ * Home, where the console's prompt opens its thread: the primary environment's project at the
+ * folder its server started in, which Awake's boxd adds first. Never a scratch project, nor one the
+ * member archived.
+ */
+export function awakeHomeProject<
+  P extends Pick<
+    EnvironmentProject,
+    "environmentId" | "workspaceRoot" | "isScratch" | "archivedAt"
+  >,
+>(
+  projects: ReadonlyArray<P>,
+  environmentId: EnvironmentId | null,
+  cwd: string | undefined,
+): P | undefined {
+  if (environmentId === null || cwd === undefined) return undefined;
+  return projects.find(
+    (project) =>
+      project.environmentId === environmentId &&
+      project.workspaceRoot === cwd &&
+      project.isScratch !== true &&
+      project.archivedAt == null,
+  );
+}
+
+/** What consoleCompose needs from the page, so it's tested without one. */
+export interface ConsoleComposeDeps {
+  /** The console's frame: the only window whose messages count. */
+  readonly console: unknown;
+  /** The console's exact origin, as the server names it now. */
+  readonly consoleOrigin: () => string | undefined;
+  readonly post: (word: ComposeWord, origin: string) => void;
+  /** Resolves once Chat can open a thread for a prompt. It never rejects. */
+  readonly ready: () => Promise<void>;
+  /** Opens a new thread's draft with the prompt in its composer: whether it could. */
+  readonly place: (prompt: LinkedPrompt) => Promise<boolean>;
+}
+
+export interface ConsoleCompose {
+  /** The server's config changed: Chat says it takes a prompt once it knows the console's origin. */
+  readonly configChanged: () => void;
+  readonly receive: (event: {
+    readonly source: unknown;
+    readonly origin: string;
+    readonly data: unknown;
+  }) => void;
+}
+
+/**
+ * Protocol v1's prompts for a new thread. Chat says it takes them as soon as it knows the console,
+ * so a box slow to bring Chat up isn't taken for one too old. It holds a prompt until it can open a
+ * thread, and a later one replaces it unanswered; the console hears whether the rest were placed.
+ */
+export function consoleCompose(deps: ConsoleComposeDeps): ConsoleCompose {
+  let saidReady = false;
+  let held: LinkedPrompt | undefined;
+  let placing = false;
+  const reply = (word: ComposeWord) => {
+    const origin = deps.consoleOrigin();
+    if (origin !== undefined) deps.post(word, origin);
+  };
+  const placeHeld = async () => {
+    placing = true;
+    try {
+      while (held !== undefined) {
+        await deps.ready();
+        const prompt = held;
+        held = undefined;
+        const placed = await deps.place(prompt).catch(() => false);
+        reply(placed ? COMPOSE_PLACED_MESSAGE : COMPOSE_FAILED_MESSAGE);
+      }
+    } finally {
+      placing = false;
+    }
+  };
+  return {
+    configChanged: () => {
+      const origin = deps.consoleOrigin();
+      if (saidReady || origin === undefined) return;
+      saidReady = true;
+      deps.post(COMPOSE_READY_MESSAGE, origin);
+    },
+    receive: (event) => {
+      if (event.source !== deps.console) return;
+      const prompt = consoleComposePrompt(event, deps.consoleOrigin());
+      if (prompt === undefined) return;
+      if (prompt === null) {
+        reply(COMPOSE_FAILED_MESSAGE);
+        return;
+      }
+      held = prompt;
+      if (!placing) void placeHeld();
+    },
+  };
+}
+
+/** Opens a new thread's draft with a prompt in its composer: whether it could. */
+export type ComposePlacer = (prompt: LinkedPrompt) => Promise<boolean>;
+
+interface ConsoleComposeBridge {
+  /** Sets what places the console's prompts, a held one included, until the call it returns. */
+  readonly onCompose: (place: ComposePlacer) => () => void;
+}
+
+/** Resolves once every reachable environment has reported its projects or settled offline. */
+const shellsLive = (): Promise<void> =>
+  Effect.runPromise(
+    AtomRegistry.toStream(appAtomRegistry, allReachableShellsLiveAtom).pipe(
+      Stream.filter((live) => live),
+      Stream.runHead,
+      Effect.asVoid,
+    ),
+  );
+
+let consoleComposeBridge: ConsoleComposeBridge | null | undefined;
+
+/**
+ * Protocol v1's prompts for a new thread, only where the console frames Chat, never in the browser
+ * alone. One for the page, started with Chat: a prompt waits for a placer, for the shells to be
+ * live and for Chat to leave its index, whose own draft it would race.
+ */
+export function awakeConsoleCompose(): ConsoleComposeBridge | undefined {
+  if (consoleComposeBridge !== undefined) return consoleComposeBridge ?? undefined;
+  consoleComposeBridge = null;
+  if (!IS_AWAKE_BRAND || window.parent === window) return undefined;
+  if (window.location.pathname === AWAKE_BROWSER_PATH) return undefined;
+  const parent = window.parent;
+  let placer: ComposePlacer | undefined;
+  const awaitingPlacer: Array<() => void> = [];
+  const compose = consoleCompose({
+    console: parent,
+    consoleOrigin: () =>
+      awakeConsoleOriginFrom(appAtomRegistry.get(primaryServerConfigAtom)?.awakeConsoleOrigin),
+    post: (word, origin) => parent.postMessage(word, origin),
+    ready: async () => {
+      if (placer === undefined) await new Promise<void>((resolve) => awaitingPlacer.push(resolve));
+      await shellsLive();
+      await leftTheIndex();
+    },
+    place: (prompt) => placer?.(prompt) ?? Promise.resolve(false),
+  });
+  appAtomRegistry.subscribe(primaryServerConfigAtom, compose.configChanged, { immediate: true });
+  window.addEventListener("message", compose.receive);
+  consoleComposeBridge = {
+    onCompose: (place) => {
+      placer = place;
+      for (const resolve of awaitingPlacer.splice(0)) resolve();
+      return () => {
+        if (placer === place) placer = undefined;
+      };
+    },
+  };
+  return consoleComposeBridge;
+}
+
 /** Whether an answer from the box's host is the gateway ending this session. */
 export function isSessionEndedAnswer(status: number, body: string): boolean {
   return status === 401 && body.includes("stream.session_ended");
@@ -398,8 +597,8 @@ function watchPrimaryConnection(start: () => SessionWatch): void {
 
 /**
  * Protocol v1 with Awake's console, in Awake's build: the boot fragment's theme, the console's
- * theme messages while embedded, and word to the console when the gateway ends the session, or in a
- * tab of its own, a reload.
+ * theme messages and prompts while embedded, and word to the console when the gateway ends the
+ * session, or in a tab of its own, a reload.
  * The console's origin comes from the server; without a valid one, nothing is taken or posted.
  */
 export function startAwakeConsoleBridge(): void {
@@ -444,6 +643,8 @@ export function startAwakeConsoleBridge(): void {
   // Only the console frames Chat, as the gateway's frame-ancestors allow, and its sheet is the
   // page's ground, so Match Awake's header takes that ground here (Awake's FDD-0053 §16).
   document.documentElement.setAttribute(FRAMED_ATTRIBUTE, "");
+  // Chat says it takes the console's prompts as soon as it can (Awake's FDD-0062 §6.15).
+  awakeConsoleCompose();
   window.addEventListener("message", (event) => {
     if (event.source !== parent) return;
     const theme = consoleThemeMessage(event, consoleOrigin());

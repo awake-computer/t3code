@@ -25,13 +25,16 @@ export function placeLinkedPrompt(
   target: ComposerThreadTarget,
   prompt: LinkedPrompt,
   notes: ReadonlyArray<string> = [],
+  // Awake: a prompt from Awake's console says it came from Awake (Awake's FDD-0062 §6.15).
+  source: "link" | "awake" = "link",
 ): void {
   warnAboutHiddenCharacters(prompt);
   const place = () => {
     useComposerDraftStore.getState().setPrompt(target, prompt.text);
     toastManager.add({
       type: "info",
-      title: m(msg("Prompt added from a link")),
+      title:
+        source === "awake" ? m(msg("Prompt added from Awake")) : m(msg("Prompt added from a link")),
       description: [m(msg("Read it before you send.")), ...notes].join(" "),
     });
   };
@@ -42,8 +45,11 @@ export function placeLinkedPrompt(
   }
   const id = toastManager.add({
     type: "info",
-    title: m(msg("Linked prompt ready")),
-    description: m(msg("This thread already has a draft. Replace it with the linked prompt?")),
+    title: source === "awake" ? m(msg("Awake's prompt is ready")) : m(msg("Linked prompt ready")),
+    description:
+      source === "awake"
+        ? m(msg("This thread already has a draft. Replace it with Awake's prompt?"))
+        : m(msg("This thread already has a draft. Replace it with the linked prompt?")),
     timeout: 0,
     actionProps: {
       children: m(msg("Replace draft")),

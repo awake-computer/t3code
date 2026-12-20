@@ -17,6 +17,7 @@ import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { AWAKE_BROWSER_PATH } from "../awakeConsole";
 import { APP_DISPLAY_NAME, APP_VERSION, IS_AWAKE_BRAND } from "../branding";
 import { AppSidebarLayout } from "../components/AppSidebarLayout";
+import { AwakeConsoleCompose } from "../components/AwakeConsoleCompose";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
 import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
@@ -199,6 +200,7 @@ function RootRouteBranch() {
         <>
           <DesktopAppActivationCoordinator />
           <DesktopWebLinkCoordinator />
+          {IS_AWAKE_BRAND ? <AwakeConsoleCompose /> : null}
         </>
       ) : null}
       {isElectron ? <RunningThreadKeepAlive /> : null}
