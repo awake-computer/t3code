@@ -6,6 +6,7 @@ import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
 import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
+import { IS_AWAKE_BRAND } from "../../branding";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { isPreviewFocused } from "../../lib/previewFocus";
@@ -2356,7 +2357,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     presented: !hiddenThread,
     allowDraftEdits: true,
     readsActivity: false,
-    offerSetup: false,
+    // Awake's console turns voice on for a box and names this microphone, so it shows before a
+    // destination is chosen, and its first press opens Voice settings.
+    offerSetup: IS_AWAKE_BRAND,
     inlineSetup: true,
     persistentDraft: questionAttachmentTarget
       ? questionVoicePersistentDraft

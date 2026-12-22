@@ -189,12 +189,13 @@ const AWAKE_OMITTED_SETTINGS_PATHS: ReadonlySet<SettingsPath> = new Set<Settings
   "/settings/access",
 ]);
 
-// Rows Awake's build leaves out of the pages it keeps: guest links come through T3 Connect, T3
-// Code's privacy policy covers usage data it never sends, agent feedback sends through the
-// telemetry Awake locks off, Awake keeps a box awake under a running agent itself, and the org's
-// bundle updates a box's agents.
+// Rows Awake's build leaves out of the pages it keeps: guest links and T3 Code's phone app come
+// through T3 Connect, T3 Code's privacy policy covers usage data it never sends, agent feedback
+// sends through the telemetry Awake locks off, Awake keeps a box awake under a running agent
+// itself, and the org's bundle updates a box's agents.
 const AWAKE_OMITTED_SETTINGS_IDS: ReadonlySet<string> = new Set([
   "guest-links",
+  "mobile-app",
   "privacy-policy",
   "agent-feedback",
   "keep-awake-while-agents-work",

@@ -229,6 +229,7 @@ describe("Awake's build", () => {
   it("leaves out the rows that lead to guest links and usage data", () => {
     const kept = (id: string, to: SettingsSearchItem["to"]) => keptInAwakeBuild({ id, to });
     expect(kept("guest-links", "/settings/labs")).toBe(false);
+    expect(kept("mobile-app", "/settings/about")).toBe(false);
     expect(kept("privacy-policy", "/settings/about")).toBe(false);
     expect(kept("agent-feedback", "/settings/labs")).toBe(false);
     expect(kept("provider-auto-update", "/settings/providers")).toBe(false);

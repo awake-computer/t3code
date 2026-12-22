@@ -46,6 +46,7 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-rea
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
+import { awakeSignInCommand } from "../../awakeSignIn";
 import { IS_AWAKE_BRAND, MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -540,7 +541,11 @@ function terminalCommandFor(provider: ServerProvider, serverConfig: WelcomeServe
   if (serverConfig === null) return null;
   const os = serverConfig.environment.platform.os;
   if (provider.installed) {
-    return resolveOnboardingProviderLoginCommand(provider, serverConfig.settings, os);
+    // Awake's build runs each agent's login the way a box can finish it, as its Sign in does.
+    return (
+      awakeSignInCommand(provider, serverConfig.settings, os) ??
+      resolveOnboardingProviderLoginCommand(provider, serverConfig.settings, os)
+    );
   }
   return isFirstClassAgentDriver(provider.driver)
     ? vendorCliInstallCommand(provider.driver, os)

@@ -2663,7 +2663,8 @@ export function AboutSettingsPanel() {
             />
           </>
         )}
-        <MobileAppSettingsRow />
+        {/* T3 Code's phone app joins through pairing or T3 Connect, which Awake's build has none of. */}
+        {IS_AWAKE_BRAND ? null : <MobileAppSettingsRow />}
         {primaryEnvironmentId === null ? null : (
           <SettingsRow
             {...setting("welcome-page")}

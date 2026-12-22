@@ -1841,7 +1841,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
               resolveLinkTarget({
                 url: href,
                 event,
-                preference: linkTargetPreference,
+                // Only the box's own browser reaches its localhost, so Awake opens those links there.
+                preference:
+                  IS_AWAKE_BRAND && loopbackWebPort(href) !== null ? "app" : linkTargetPreference,
                 canOpenInApp: canOpenInPreview,
               }) !== "app"
             ) {
