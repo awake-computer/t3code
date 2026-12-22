@@ -191,12 +191,14 @@ const AWAKE_OMITTED_SETTINGS_PATHS: ReadonlySet<SettingsPath> = new Set<Settings
 
 // Rows Awake's build leaves out of the pages it keeps: guest links come through T3 Connect, T3
 // Code's privacy policy covers usage data it never sends, agent feedback sends through the
-// telemetry Awake locks off, and Awake keeps a box awake under a running agent itself.
+// telemetry Awake locks off, Awake keeps a box awake under a running agent itself, and the org's
+// bundle updates a box's agents.
 const AWAKE_OMITTED_SETTINGS_IDS: ReadonlySet<string> = new Set([
   "guest-links",
   "privacy-policy",
   "agent-feedback",
   "keep-awake-while-agents-work",
+  "provider-auto-update",
 ]);
 
 /** A setting of voice's: the Voice page's own, and the dictation shortcut's keybinding. */

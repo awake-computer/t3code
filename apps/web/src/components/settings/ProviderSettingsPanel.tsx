@@ -103,6 +103,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 import { providerUnavailableLine, useManagedPolicy } from "~/state/managedPolicy";
 import { offersAwakeSignIn, useAwakeSignInStore } from "~/awakeSignIn";
+import { IS_AWAKE_BRAND } from "~/branding";
 import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
 import { ExpandableText } from "./ExpandableText";
 import { IntervalSecondsField } from "./IntervalSecondsField";
@@ -1185,21 +1186,24 @@ export function EnvironmentProviderSettings({
       ) : null}
 
       <SettingsSection title={gt`Advanced`}>
-        <SettingsRow
-          {...searchableSetting("provider-auto-update")}
-          settingKeys={["autoUpdateProviders"]}
-          description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
-          control={
-            <Switch
-              checked={settings.autoUpdateProviders}
-              disabled={readOnly || !canManageProviders}
-              onCheckedChange={(checked) =>
-                updateSettings({ autoUpdateProviders: Boolean(checked) })
-              }
-              aria-label={gt`Automatically update provider CLIs`}
-            />
-          }
-        />
+        {/* The org's bundle updates a box's agents, and its policy locks the update checks off. */}
+        {IS_AWAKE_BRAND ? null : (
+          <SettingsRow
+            {...searchableSetting("provider-auto-update")}
+            settingKeys={["autoUpdateProviders"]}
+            description={gt`Install newer provider CLIs when no agent is working. Needs provider update checks; pinned or manually installed CLIs are left alone.`}
+            control={
+              <Switch
+                checked={settings.autoUpdateProviders}
+                disabled={readOnly || !canManageProviders}
+                onCheckedChange={(checked) =>
+                  updateSettings({ autoUpdateProviders: Boolean(checked) })
+                }
+                aria-label={gt`Automatically update provider CLIs`}
+              />
+            }
+          />
+        )}
         <SettingsRow
           id={searchableSetting("provider-health-check-interval").id}
           title={

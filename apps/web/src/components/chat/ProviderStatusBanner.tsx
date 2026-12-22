@@ -219,7 +219,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
-  const setup = canManageProviders ? welcomeSetupFor(status) : null;
+  // Awake's box already holds its agents, and each signs in with its own CLI, below.
+  const setup = canManageProviders && !IS_AWAKE_BRAND ? welcomeSetupFor(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
     const policy = appAtomRegistry.get(

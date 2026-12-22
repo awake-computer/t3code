@@ -231,6 +231,7 @@ describe("Awake's build", () => {
     expect(kept("guest-links", "/settings/labs")).toBe(false);
     expect(kept("privacy-policy", "/settings/about")).toBe(false);
     expect(kept("agent-feedback", "/settings/labs")).toBe(false);
+    expect(kept("provider-auto-update", "/settings/providers")).toBe(false);
     expect(kept("keep-awake-while-agents-work", "/settings/maintenance")).toBe(false);
     expect(kept("network-access", "/settings/access")).toBe(false);
     expect(kept("boring-sidebar", "/settings/labs")).toBe(true);
