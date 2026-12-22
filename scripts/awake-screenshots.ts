@@ -661,6 +661,9 @@ function droppedBox(
         : route.fulfill({ status: 200, contentType: "application/json", body: box() }),
     );
     await openThread(page);
+    // A box sleeps long after its thread opened, so what loads behind the reply, as the count of
+    // changed lines, is there by then. The page keeps it once the connection drops.
+    await page.waitForTimeout(3_000);
     dropped = true;
     await Promise.all(sockets.map((ws) => ws.close()));
     await page.getByText(mark).first().waitFor({ timeout: 60_000 });
