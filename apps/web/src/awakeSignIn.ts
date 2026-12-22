@@ -33,7 +33,8 @@ type SignInCommand = (
 /**
  * Each agent's own CLI login, by driver, for a member in their own browser (AWAKE_SIGN_IN_ENV):
  * Claude Code takes back a code, and Codex uses a device code, since its default flow waits for a
- * browser on the box's localhost. Chat's managed sign-in stays locked by the policy (FDD-0053 §6.5).
+ * browser on the box's localhost. Where the server runs that login itself, these are what T3 Code's
+ * steps type when a member would rather use a terminal; elsewhere they're the sign-in.
  */
 const AWAKE_SIGN_IN_COMMANDS: Readonly<Record<string, SignInCommand>> = {
   claudeAgent: resolveOnboardingProviderLoginCommand,
@@ -58,7 +59,10 @@ const AWAKE_SIGN_IN_COMMANDS: Readonly<Record<string, SignInCommand>> = {
  */
 export const AWAKE_SIGN_IN_ENV: Record<string, string> = { BROWSER: "" };
 
-/** Whether Awake's build offers Sign in: an agent with a login above, installed, on, signed out. */
+/**
+ * Whether Awake's build offers a sign-in in a terminal: an agent with a login above, installed, on
+ * and signed out, which the server can't sign in itself (T3 Code's own steps take the others).
+ */
 export function offersAwakeSignIn(
   provider: ServerProvider | null | undefined,
   awake = IS_AWAKE_BRAND,
@@ -70,7 +74,8 @@ export function offersAwakeSignIn(
     provider.enabled &&
     provider.status !== "disabled" &&
     provider.installed &&
-    provider.auth.status === "unauthenticated"
+    provider.auth.status === "unauthenticated" &&
+    provider.setup?.canAuthenticate !== true
   );
 }
 

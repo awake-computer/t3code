@@ -118,6 +118,15 @@ describe("offersAwakeSignIn", () => {
     expect(offersAwakeSignIn(signedOutAntigravity, true)).toBe(true);
     expect(offersAwakeSignIn(undefined, true)).toBe(false);
   });
+
+  it("leaves an agent the server can sign in to T3 Code's own sign-in", () => {
+    const setup = { canAuthenticate: true, canInstall: false };
+    expect(offersAwakeSignIn({ ...signedOutClaude, setup }, true)).toBe(false);
+    expect(offersAwakeSignIn({ ...signedOutCodex, setup }, true)).toBe(false);
+    expect(
+      offersAwakeSignIn({ ...signedOutClaude, setup: { ...setup, canAuthenticate: false } }, true),
+    ).toBe(true);
+  });
 });
 
 describe("useAwakeSignInStore", () => {

@@ -47,7 +47,7 @@ import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } fr
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { AWAKE_SIGN_IN_ENV, awakeSignInCommand } from "../../awakeSignIn";
-import { IS_AWAKE_BRAND, MOBILE_APP_URL } from "../../branding";
+import { APP_BASE_NAME, IS_AWAKE_BRAND, MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
@@ -432,7 +432,8 @@ function WelcomeHeadline({
           label === null
             ? gt`Set up your agents.`
             : gt`Set up your agents on ${{ computer: label }}.`,
-          gt`Install, sign in, paste a code.`,
+          // A box comes with its agents installed.
+          IS_AWAKE_BRAND ? gt`Sign in, paste a code.` : gt`Install, sign in, paste a code.`,
         ];
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -858,7 +859,12 @@ function AgentsSection({
               {note}
             </p>
           ))}
-          <Collapsible open={showMore} onOpenChange={setMoreOpen}>
+          <Collapsible
+            open={showMore}
+            onOpenChange={setMoreOpen}
+            // A policy can allow no agent but the ones listed, which leaves nothing to open.
+            hidden={available.length === 0 && !acpAllowed}
+          >
             <CollapsibleTrigger className="group flex min-h-10 w-full items-center gap-3 rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
               <RowIcon>
                 <PlusIcon className="size-4" />
@@ -1016,10 +1022,14 @@ function FindProjectsSection({
             <T>Bring in your projects</T>
           </span>
           <span className="block text-xs text-muted-foreground">
-            <T>
-              T3 Code can read your <Var>{importSourcesLabel}</Var> session history to find the
-              folders you worked in, and their git remotes.
-            </T>
+            {IS_AWAKE_BRAND ? (
+              gt`${{ app: APP_BASE_NAME }} can read your ${{ agents: importSourcesLabel }} session history to find the folders you worked in, and their git remotes.`
+            ) : (
+              <T>
+                T3 Code can read your <Var>{importSourcesLabel}</Var> session history to find the
+                folders you worked in, and their git remotes.
+              </T>
+            )}
           </span>
         </span>
         <Button size="sm" variant="outline" disabled={disabled} onClick={() => void find()}>

@@ -136,8 +136,8 @@ export function getProviderStatusMessage(
     return status.compatibilityAdvisory.message;
   }
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
-  // Ahead of the server's own words, which name a sign-in a box's agents don't use.
-  if (awake && status.auth.status === "unauthenticated") {
+  // Ahead of the server's own words, which name a sign-in this agent doesn't have in a box.
+  if (awake && status.auth.status === "unauthenticated" && status.setup?.canAuthenticate !== true) {
     return resolve(msg`Sign in to ${{ provider: providerName }} in Terminal, then come back here.`);
   }
   if (status.message) return status.message;
@@ -219,8 +219,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
   }
 
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
-  // Awake's box already holds its agents, and each signs in with its own CLI, below.
-  const setup = canManageProviders && !IS_AWAKE_BRAND ? welcomeSetupFor(status) : null;
+  const setup = canManageProviders ? welcomeSetupFor(status) : null;
   // Welcome sets up only its first-class rows; another instance opens its own provider settings.
   const openSetup = () => {
     const policy = appAtomRegistry.get(
@@ -292,11 +291,13 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
     isUnauthenticated && serverConfig !== null
       ? awakeSignInCommand(status, serverConfig.settings, serverConfig.environment.platform.os)
       : undefined;
+  // A plain boolean: denying the type guard itself would narrow the status away.
+  const signsInFromTerminal: boolean = offersAwakeSignIn(status);
   const signsInHere =
     onSignIn !== undefined &&
     signInCommand !== undefined &&
     canOperateTerminal &&
-    offersAwakeSignIn(status);
+    signsInFromTerminal;
   const message =
     incompatible?.message ??
     (signsInHere
@@ -304,8 +305,8 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       : getProviderStatusMessage(status, messages));
   const isWarning =
     incompatible?.status !== "broken" && (status.status === "warning" || incompatible !== null);
-  // Awake's build signs agents in with their own CLI, so it offers no provider setup for it.
-  const offersSetup = !(IS_AWAKE_BRAND && isUnauthenticated) && hasProviderSetup(status);
+  // An agent that signs in from a terminal here has no sign-in in its provider setup.
+  const offersSetup = hasProviderSetup(status) && !signsInFromTerminal;
 
   return (
     <div className="pointer-events-auto mx-auto w-fit max-w-[calc(100%-2rem)] pt-3">

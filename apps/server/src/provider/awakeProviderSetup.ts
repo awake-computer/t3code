@@ -5,32 +5,37 @@ import * as Stream from "effect/Stream";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { awakeBuild } from "../config.ts";
 
-const withoutSetup = <S extends ServerProvider>(snapshot: S): S => ({
-  ...snapshot,
-  setup: { ...snapshot.setup, canAuthenticate: false, canInstall: false },
-});
-
 /**
- * In Awake's build, an agent signs in with its own CLI and the box's bundle installs it, so none
- * offers T3 Code's own sign-in or installer. Every page reads `setup` from the snapshot, and the
- * sign-in service refuses an instance that has no `auth`.
+ * Awake's build offers only a sign-in the agent's own CLI runs and keeps: Claude Code's and Codex's,
+ * not T3 Code's ChatGPT connection, nor Antigravity's, which `agy` doesn't read. And no installer:
+ * the box's bundle installs its agents.
  */
 export function withAwakeProviderSetup(
   instance: ProviderInstance,
   awake = awakeBuild,
 ): ProviderInstance {
   if (!awake) return instance;
-  const { auth: _auth, snapshot, snapshotForCwd, ...rest } = instance;
+  const { auth, snapshot, snapshotForCwd, ...rest } = instance;
+  const signsInHere = auth?.credentialBinding?.owner === "provider";
+  const awakeSetup = <S extends ServerProvider>(provider: S): S => ({
+    ...provider,
+    setup: {
+      ...provider.setup,
+      canAuthenticate: signsInHere && provider.setup?.canAuthenticate === true,
+      canInstall: false,
+    },
+  });
   return {
     ...rest,
+    ...(signsInHere ? { auth } : {}),
     snapshot: {
       ...snapshot,
-      getSnapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.map(withoutSetup)),
-      refresh: Effect.suspend(() => snapshot.refresh).pipe(Effect.map(withoutSetup)),
-      streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(withoutSetup)),
+      getSnapshot: Effect.suspend(() => snapshot.getSnapshot).pipe(Effect.map(awakeSetup)),
+      refresh: Effect.suspend(() => snapshot.refresh).pipe(Effect.map(awakeSetup)),
+      streamChanges: Stream.suspend(() => snapshot.streamChanges).pipe(Stream.map(awakeSetup)),
     },
     ...(snapshotForCwd
-      ? { snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.map(withoutSetup)) }
+      ? { snapshotForCwd: (cwd: string) => snapshotForCwd(cwd).pipe(Effect.map(awakeSetup)) }
       : {}),
   };
 }

@@ -1,9 +1,16 @@
-import { createFileRoute, redirect, useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  redirect,
+  useLocation,
+  useNavigate,
+  useRouter,
+} from "@tanstack/react-router";
 import { useState } from "react";
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 
+import { IS_AWAKE_BRAND } from "../branding";
 import { NoProjectsHero } from "../components/NoProjectsHero";
 import { DesktopSignInStep } from "../components/onboarding/DesktopSignInStep";
 import { WelcomePage } from "../components/onboarding/WelcomePage";
@@ -61,6 +68,12 @@ function WelcomeRouteView() {
   const isWelcomeRoute = useLocation({ select: ({ pathname }) => /^\/welcome\/?$/.test(pathname) });
   const [dismissed, setDismissed] = useState(false);
   const openNewThread = useNewThreadHandler();
+  const router = useRouter();
+  // Awake: signing an agent in from a chat's banner ends back in that chat, not in a new one.
+  const backToChat =
+    IS_AWAKE_BRAND && setupInstanceId !== undefined && router.history.canGoBack()
+      ? () => router.history.back()
+      : undefined;
   if (waitingForCatalog) return null;
   if (environmentId === null || !isWelcomeRoute || dismissed) return <NoProjectsHero />;
   return (
@@ -74,7 +87,7 @@ function WelcomeRouteView() {
         onCancel={
           reviewProjects
             ? () => void navigate({ to: "/settings/projects", replace: true })
-            : undefined
+            : backToChat
         }
         onDone={async (projectRef) => {
           setDismissed(true);
@@ -84,6 +97,7 @@ function WelcomeRouteView() {
             );
             return;
           }
+          if (backToChat !== undefined) return backToChat();
           await navigate({ to: "/", replace: true });
         }}
       />

@@ -51,32 +51,56 @@ vi.mock(import("~/branding"), async (original) => ({
 }));
 
 const CLAUDE = ProviderInstanceId.make("claudeAgent");
-const signedOutClaude: ServerProvider = {
-  instanceId: CLAUDE,
-  driver: ProviderDriverKind.make("claudeAgent"),
-  displayName: "Claude Code",
-  enabled: true,
-  installed: true,
-  version: "2.1.289",
-  status: "error",
-  auth: { status: "unauthenticated" },
-  message: "Claude Code is not authenticated. Run `claude auth login` and try again.",
-  // As a box's server reports it: neither T3 Code's own sign-in nor its installer.
-  setup: { canAuthenticate: false, canInstall: false },
-  checkedAt: "2026-11-06T00:00:00.000Z",
-  models: [
-    { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
-  ],
-  skills: [],
-  slashCommands: [],
-};
+const ANTIGRAVITY = ProviderInstanceId.make("antigravity");
 
-// A box whose one agent, Claude Code, is signed out and picked for new threads.
-const signedOutBox = {
-  providers: [signedOutClaude],
-  settings: { defaultModelSelection: { instanceId: CLAUDE, model: "claude-opus-5-5" } },
+const CODEX = ProviderInstanceId.make("codex");
+
+/** A signed-out agent as a box's server reports it: installed, with no installer of T3 Code's. */
+function signedOut(
+  instanceId: ProviderInstanceId,
+  displayName: string,
+  model: string,
+  canAuthenticate: boolean,
+): ServerProvider {
+  return {
+    instanceId,
+    driver: ProviderDriverKind.make(instanceId),
+    displayName,
+    enabled: true,
+    installed: true,
+    version: "2.1.289",
+    status: "error",
+    auth: { status: "unauthenticated" },
+    message: `${displayName} is not signed in.`,
+    setup: { canAuthenticate, canInstall: false },
+    checkedAt: "2026-11-06T00:00:00.000Z",
+    models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+    skills: [],
+    slashCommands: [],
+  };
+}
+
+// A box whose first agent is signed out, turned on and picked for new threads.
+const boxWith = (provider: ServerProvider, ...others: ReadonlyArray<ServerProvider>) => ({
+  providers: [provider, ...others],
+  settings: {
+    providerInstances: {
+      [provider.instanceId]: { driver: provider.driver, enabled: true },
+    },
+    defaultModelSelection: {
+      instanceId: provider.instanceId,
+      model: provider.models[0]!.slug,
+    },
+  },
   answersTerminals: true,
-};
+});
+// Antigravity's own CLI signs in, in a terminal; T3 Code signs Claude Code in.
+const antigravityBox = boxWith(signedOut(ANTIGRAVITY, "Antigravity", "gemini-3.5-pro", false));
+const claudeBox = boxWith(signedOut(CLAUDE, "Claude Code", "claude-opus-5-5", true), {
+  ...signedOut(CODEX, "Codex", "gpt-5.5-codex", true),
+  status: "ready",
+  auth: { status: "authenticated" },
+});
 
 function setup() {
   __setClientSettingsForTests({
@@ -97,18 +121,18 @@ const loginRefreshes = () =>
   );
 
 it("runs the agent's own login in the thread's drawer, and reads its status once it ends", async () => {
-  using _environment = installFakeEnvironment([], signedOutBox);
+  using _environment = installFakeEnvironment([], antigravityBox);
   const { draftId, threadId } = setup();
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
   // AppRoot brings its own router.
   await using _app = await render(<AppRoot router={router} />, { router: false });
 
-  const signIn = page.getByRole("button", { name: "Sign in to Claude Code" });
+  const signIn = page.getByRole("button", { name: "Sign in to Antigravity" });
   // The banner waits for the server's providers and the draft's agent.
   await expect.element(signIn, { timeout: 10_000 }).toBeVisible();
   await expect
-    .element(page.getByText("Sign in opens a terminal here and runs Claude Code's own login."))
+    .element(page.getByText("Sign in opens a terminal here and runs Antigravity's own login."))
     .toBeVisible();
   await signIn.click();
 
@@ -117,14 +141,14 @@ it("runs the agent's own login in the thread's drawer, and reads its status once
   // An empty BROWSER keeps the CLI from opening its page in the box's browser, so it prints its link.
   expect(open).toMatchObject({
     threadId,
-    providerInstanceId: CLAUDE,
+    providerInstanceId: ANTIGRAVITY,
     env: { BROWSER: "" },
   });
   expect(requestsTo(WS_METHODS.terminalWrite)).toEqual([
     expect.objectContaining({
       threadId,
       terminalId: open.terminalId,
-      data: "claude auth login\r",
+      data: "agy\r",
     } satisfies TerminalWriteInput),
   ]);
   await vi.waitFor(() =>
@@ -145,7 +169,7 @@ it("runs the agent's own login in the thread's drawer, and reads its status once
     exitCode: null,
     exitSignal: null,
     hasRunningSubprocess: true,
-    label: "claude",
+    label: "agy",
     updatedAt: "2026-11-06T00:00:01.000Z",
   };
   await emitTerminalMetadata({ type: "upsert", terminal });
@@ -163,14 +187,14 @@ it("runs the agent's own login in the thread's drawer, and reads its status once
     terminal: { ...terminal, hasRunningSubprocess: false, updatedAt: "2026-11-06T00:00:02.000Z" },
   });
   await vi.waitFor(() =>
-    expect(loginRefreshes()).toEqual([expect.objectContaining({ instanceId: CLAUDE })]),
+    expect(loginRefreshes()).toEqual([expect.objectContaining({ instanceId: ANTIGRAVITY })]),
   );
   // Closing the terminal ends the watch.
   await emitTerminalMetadata({ type: "remove", threadId, terminalId: open.terminalId });
 });
 
 it("leaves Settings for the thread it opened over, whose drawer runs the login", async () => {
-  using _environment = installFakeEnvironment([], signedOutBox);
+  using _environment = installFakeEnvironment([], antigravityBox);
   const { draftId } = setup();
   const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
   await router.load();
@@ -178,26 +202,54 @@ it("leaves Settings for the thread it opened over, whose drawer runs the login",
   await using _app = await render(<AppRoot router={router} />, { router: false });
   using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
   await expect
-    .element(page.getByRole("button", { name: "Sign in to Claude Code" }), { timeout: 10_000 })
+    .element(page.getByRole("button", { name: "Sign in to Antigravity" }), { timeout: 10_000 })
     .toBeVisible();
   await router.navigate({ to: "/settings/providers" });
 
   // Settings names the agent by its driver, and its row and its Status row both offer Sign in.
-  const signIn = page.getByRole("button", { name: "Sign in to Claude" }).first();
+  const signIn = page.getByRole("button", { name: "Sign in to Antigravity" }).first();
   await expect.element(signIn, { timeout: 10_000 }).toBeVisible();
   await signIn.click();
 
   await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/draft/${draftId}`));
   await vi.waitFor(() =>
     expect(requestsTo(WS_METHODS.terminalWrite)).toEqual([
-      expect.objectContaining({ data: "claude auth login\r" }),
+      expect.objectContaining({ data: "agy\r" }),
     ]),
   );
   const open = requestsTo(WS_METHODS.terminalOpen)[0] as TerminalOpenInput;
-  expect(open).toMatchObject({ providerInstanceId: CLAUDE });
+  expect(open).toMatchObject({ providerInstanceId: ANTIGRAVITY });
   await emitTerminalMetadata({
     type: "remove",
     threadId: open.threadId,
     terminalId: open.terminalId,
   });
 });
+
+it.each(["Back", "Start"])(
+  "opens T3 Code's own steps for an agent the server signs in, and %s returns to the thread",
+  async (leave) => {
+    using _environment = installFakeEnvironment([], claudeBox);
+    const { draftId } = setup();
+    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+    await router.load();
+    // AppRoot brings its own router.
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+
+    const setUp = page.getByRole("button", { name: "Set up Claude Code" });
+    await expect.element(setUp, { timeout: 10_000 }).toBeVisible();
+    await expect.element(page.getByText(/^Claude Code is not signed in on /)).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Sign in to Claude Code" }))
+      .not.toBeInTheDocument();
+    await setUp.click();
+
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe("/welcome"));
+    expect(router.state.location.search).toEqual({ setup: CLAUDE });
+    expect(router.state.location.hash).toBe(`agents:${ENVIRONMENT_ID}`);
+    expect(requestsTo(WS_METHODS.terminalOpen)).toEqual([]);
+
+    await page.getByRole("button", { name: leave, exact: true }).click();
+    await vi.waitFor(() => expect(router.state.location.pathname).toBe(`/draft/${draftId}`));
+  },
+);

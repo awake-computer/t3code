@@ -11,7 +11,7 @@ import {
 } from "./ProviderStatusBanner";
 
 describe("getProviderStatusMessage in Awake's build", () => {
-  it("says so in place of the server's own sign-in words, in Awake's build only", () => {
+  it("names Terminal in place of the server's words, for an agent T3 Code can't sign in", () => {
     const signedOut: ServerProvider = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       driver: ProviderDriverKind.make("claudeAgent"),
@@ -31,6 +31,8 @@ describe("getProviderStatusMessage in Awake's build", () => {
       "Sign in to Claude Code in Terminal, then come back here.",
     );
     expect(getProviderStatusMessage(signedOut, undefined, false)).toBe(signedOut.message);
+    const signsInHere = { ...signedOut, setup: { canAuthenticate: true, canInstall: false } };
+    expect(getProviderStatusMessage(signsInHere, undefined, true)).toBe(signedOut.message);
   });
 });
 
