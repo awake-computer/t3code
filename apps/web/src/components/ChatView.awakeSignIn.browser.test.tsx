@@ -114,7 +114,12 @@ it("runs the agent's own login in the thread's drawer, and reads its status once
 
   await vi.waitFor(() => expect(requestsTo(WS_METHODS.terminalWrite)).toHaveLength(1));
   const open = requestsTo(WS_METHODS.terminalOpen)[0] as TerminalOpenInput;
-  expect(open).toMatchObject({ threadId, providerInstanceId: CLAUDE });
+  // An empty BROWSER keeps the CLI from opening its page in the box's browser, so it prints its link.
+  expect(open).toMatchObject({
+    threadId,
+    providerInstanceId: CLAUDE,
+    env: { BROWSER: "" },
+  });
   expect(requestsTo(WS_METHODS.terminalWrite)).toEqual([
     expect.objectContaining({
       threadId,

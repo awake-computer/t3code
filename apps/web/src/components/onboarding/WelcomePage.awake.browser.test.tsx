@@ -18,6 +18,7 @@ const state = vi.hoisted(() => ({
   session: null as unknown,
   providers: null as unknown,
   config: null as unknown,
+  openTerminal: vi.fn(),
   writeTerminal: vi.fn(),
   startProviderAuth: vi.fn(),
   otherCommand: vi.fn(),
@@ -59,7 +60,11 @@ vi.mock(import("../../state/terminal"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    terminalEnvironment: { ...actual.terminalEnvironment, write: "writeTerminal" } as never,
+    terminalEnvironment: {
+      ...actual.terminalEnvironment,
+      open: "openTerminal",
+      write: "writeTerminal",
+    } as never,
   };
 });
 vi.mock(import("../ThreadTerminalDrawer"), async (original) => ({
@@ -69,7 +74,7 @@ vi.mock(import("../ThreadTerminalDrawer"), async (original) => ({
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: ((command: unknown) =>
-    command === "writeTerminal" || command === "startProviderAuth"
+    command === "openTerminal" || command === "writeTerminal" || command === "startProviderAuth"
       ? state[command]
       : state.otherCommand) as never,
 }));
@@ -113,6 +118,7 @@ function setup(providers: ReadonlyArray<ServerProvider>) {
     keybindings: [],
     settings: { providerInstances: {}, projectSettingsOverrides: {} },
   }).pipe(Atom.keepAlive);
+  state.openTerminal.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.writeTerminal.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.otherCommand.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.startProviderAuth.mockReset();
@@ -127,7 +133,8 @@ async function click(label: string) {
   await act(async () => button.click());
 }
 
-// A box has no browser for `codex login` to come back to, so Codex signs in with a device code.
+// The member signs in from their own browser: Codex with a device code, since `codex login` waits for
+// a browser on the box, and no BROWSER in the terminal, so no CLI opens its page in the box's.
 it.each([
   ["codex", "Codex", "codex login --device-auth"],
   ["claudeAgent", "Claude Code", "claude auth login"],
@@ -142,5 +149,6 @@ it.each([
   await click("Open terminal");
   await vi.waitFor(() => expect(state.writeTerminal).toHaveBeenCalledOnce());
   expect(state.writeTerminal.mock.calls[0]![0].input.data).toBe(command);
+  expect(state.openTerminal.mock.calls[0]![0].input.env).toEqual({ BROWSER: "" });
   expect(state.startProviderAuth).not.toHaveBeenCalled();
 });

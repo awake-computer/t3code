@@ -8,6 +8,7 @@ import type {
 import type { Dispatch } from "react";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";
+import { AWAKE_SIGN_IN_ENV } from "../../awakeSignIn";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -341,8 +342,9 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const runShellCommandStable = useStableCallback(runShellCommand);
   /**
    * Awake's Sign in: a new drawer terminal in the provider instance's environment, so the login
-   * lands where that instance reads it, running the command. The drawer takes the terminal only
-   * once it is open: attaching first would start the shell without that environment.
+   * lands where that instance reads it, running the command, whose page the member opens in their
+   * own browser. The drawer takes the terminal only once it is open: attaching first would start
+   * the shell without that environment.
    */
   const runProviderSignIn = async (command: string, providerInstanceId: ProviderInstanceId) => {
     if (!hasTerminalWriteAccess() || !activeThreadId || !activeThreadRef) return null;
@@ -350,6 +352,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     const launched = terminalActions.launchTerminal({
       place: () => {},
       size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS },
+      extraEnv: AWAKE_SIGN_IN_ENV,
       providerInstanceId,
     });
     if (!launched) return null;

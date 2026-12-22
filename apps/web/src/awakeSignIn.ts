@@ -31,10 +31,9 @@ type SignInCommand = (
 ) => string | null;
 
 /**
- * Each agent's own CLI login, by driver, with the instance's binary: an agent offers Sign in only
- * with a row here. A box has no browser of its own: Claude Code prints a link and takes back the
- * code its page shows, and Codex uses a device code, since its default flow waits for a browser on
- * the box's localhost. Chat's managed sign-in stays locked by the policy (FDD-0053 §6.5).
+ * Each agent's own CLI login, by driver, for a member in their own browser (AWAKE_SIGN_IN_ENV):
+ * Claude Code takes back a code, and Codex uses a device code, since its default flow waits for a
+ * browser on the box's localhost. Chat's managed sign-in stays locked by the policy (FDD-0053 §6.5).
  */
 const AWAKE_SIGN_IN_COMMANDS: Readonly<Record<string, SignInCommand>> = {
   claudeAgent: resolveOnboardingProviderLoginCommand,
@@ -51,6 +50,13 @@ const AWAKE_SIGN_IN_COMMANDS: Readonly<Record<string, SignInCommand>> = {
     return quoteProviderBinary(binaryPath || "agy", "agy", platform);
   },
 };
+
+/**
+ * What a sign-in's terminal starts with: no BROWSER. T3 Code gives its terminals one that opens a
+ * page in the box's own browser, where whatever runs in the box can read a password or a session.
+ * With none, an agent's CLI prints its link, which the member opens in their own browser.
+ */
+export const AWAKE_SIGN_IN_ENV: Record<string, string> = { BROWSER: "" };
 
 /** Whether Awake's build offers Sign in: an agent with a login above, installed, on, signed out. */
 export function offersAwakeSignIn(

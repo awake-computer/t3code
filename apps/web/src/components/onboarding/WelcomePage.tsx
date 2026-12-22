@@ -46,7 +46,7 @@ import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-rea
 import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
-import { awakeSignInCommand } from "../../awakeSignIn";
+import { AWAKE_SIGN_IN_ENV, awakeSignInCommand } from "../../awakeSignIn";
 import { IS_AWAKE_BRAND, MOBILE_APP_URL } from "../../branding";
 import { isElectron } from "../../env";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -1527,6 +1527,7 @@ function AgentInstallTerminal({
           threadId: AGENT_ONBOARDING_THREAD_ID,
           terminalId,
           cwd,
+          ...(IS_AWAKE_BRAND ? { env: AWAKE_SIGN_IN_ENV } : {}),
           providerInstanceId,
         },
       });
