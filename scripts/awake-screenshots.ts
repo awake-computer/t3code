@@ -1039,9 +1039,9 @@ try {
   NodeFS.writeFileSync(NodePath.join(out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 }
 
-// Seventeen views at every width: the framed thread, the Browser panel's, the browser alone's, the
-// dropped box's three and a sign-in's five among them.
-const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 17);
+// Eighteen views at every width: the framed thread, the Browser panel's, the browser alone's, the
+// dropped box's three and a sign-in's six among them, the agent that isn't on in the box one of them.
+const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 18);
 console.log(`[awake-screenshots] ${String(captured.length)} of ${String(expected)} captured.`);
 if (failures.length > 0 || captured.length !== expected) {
   const log = NodeFS.readFileSync(NodePath.join(out, "server.log"), "utf8").split("\n");
