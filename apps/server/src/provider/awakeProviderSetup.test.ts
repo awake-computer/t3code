@@ -1,5 +1,5 @@
 import { expect, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import type { ProviderAuthController } from "@t3tools/provider-core/server/auth";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as Effect from "effect/Effect";
@@ -14,6 +14,7 @@ const documentationUrl = "https://docs.example.test/agent";
 const agentWith = Effect.fnUntraced(function* (
   driver: string,
   credentialBinding: ProviderAuthController["credentialBinding"],
+  found: Partial<ServerProvider> = { installed: true },
 ) {
   const snapshot = {
     ...(yield* buildUnavailableProviderSnapshot({
@@ -24,6 +25,7 @@ const agentWith = Effect.fnUntraced(function* (
       reason: "Signed out",
     })),
     setup: { canAuthenticate: true, canInstall: true, documentationUrl },
+    ...found,
   };
   return {
     displayName: driver,
@@ -37,8 +39,8 @@ const agentWith = Effect.fnUntraced(function* (
   } as unknown as ProviderInstance;
 });
 
-/** What every snapshot the instance gives says it can set up. */
-const setupsOf = Effect.fnUntraced(function* (instance: ProviderInstance) {
+/** Every snapshot the instance gives. */
+const snapshotsOf = Effect.fnUntraced(function* (instance: ProviderInstance) {
   const seen = [
     yield* instance.snapshot.getSnapshot,
     yield* instance.snapshot.refresh,
@@ -46,8 +48,12 @@ const setupsOf = Effect.fnUntraced(function* (instance: ProviderInstance) {
     yield* instance.snapshotForCwd!("/home/dev"),
   ];
   expect(seen).toHaveLength(4);
-  return seen.map(({ setup }) => setup);
+  return seen;
 });
+
+/** What every snapshot the instance gives says it can set up. */
+const setupsOf = (instance: ProviderInstance) =>
+  Effect.map(snapshotsOf(instance), (seen) => seen.map(({ setup }) => setup));
 
 it.effect.each(["claudeAgent", "codex"])(
   "%s signs in through T3 Code in Awake's build, since its own CLI keeps the credential",
@@ -78,6 +84,40 @@ it.effect.each([
     const setups = yield* setupsOf(instance);
     const setup = { canAuthenticate: false, canInstall: false, documentationUrl };
     expect(setups).toEqual(setups.map(() => setup));
+  }),
+);
+
+it.effect.each([
+  ["claudeAgent", "Claude Code"],
+  ["codex", "Codex"],
+  ["antigravity", "Antigravity CLI"],
+] as const)("%s, not in the box, says to turn it on in Connectors", ([driver, connector]) =>
+  Effect.gen(function* () {
+    const agent = yield* agentWith(
+      driver,
+      { owner: "provider", key: driver },
+      { installed: false, status: "error", message: "It was not found on PATH." },
+    );
+    const seen = yield* snapshotsOf(withAwakeProviderSetup(agent, true));
+
+    // Nothing here can sign in, or install, an agent the box doesn't have.
+    const setup = { canAuthenticate: false, canInstall: false, documentationUrl };
+    const message = `${connector} isn't on in this box. Turn it on in Awake, under Connectors.`;
+    expect(seen.map((snapshot) => [snapshot.message, snapshot.setup])).toEqual(
+      seen.map(() => [message, setup]),
+    );
+  }),
+);
+
+it.effect("an agent still to be checked, or off, keeps the server's own words", () =>
+  Effect.gen(function* () {
+    const message = "Not checked yet.";
+    for (const status of ["warning", "disabled"] as const) {
+      const found = { installed: false, status, message };
+      const agent = yield* agentWith("codex", { owner: "provider", key: "codex" }, found);
+      const seen = yield* snapshotsOf(withAwakeProviderSetup(agent, true));
+      expect(seen.map((snapshot) => snapshot.message)).toEqual(seen.map(() => message));
+    }
   }),
 );
 

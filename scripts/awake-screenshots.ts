@@ -481,9 +481,9 @@ interface View {
   readonly widths?: ReadonlyArray<number>;
   /**
    * Captured after the views with none: 1 starts a thread of its own, 2 signs the box's agents out,
-   * and 3 signs one in, which the server remembers.
+   * 3 signs one in, which the server remembers, and 4 takes one out of the box.
    */
-  readonly pass?: 1 | 2 | 3;
+  readonly pass?: 1 | 2 | 3 | 4;
 }
 
 function views(input: {
@@ -750,6 +750,18 @@ function views(input: {
         await page.mouse.move(1, 1);
       },
     },
+    {
+      // An agent its member hasn't turned on in Awake, so the box has no such command.
+      name: "agent-not-on",
+      pass: 4,
+      open: async (page) => {
+        NodeFS.rmSync(NodePath.join(bin, "codex"), { force: true });
+        await page.goto(`${boxOrigin}/welcome`);
+        const turnOn = page.getByText("Codex isn't on in this box. Turn it on in Awake");
+        await turnOn.first().waitFor({ timeout: 60_000 });
+        await page.mouse.move(1, 1);
+      },
+    },
     // The thread's banner once its box's connection drops: T3 Code's own words where Awake's
     // gateway answers nothing; Awake's where it says Chat asked it to wake the box, and where it
     // says the box is waking (Awake's FDD-0024).
@@ -926,7 +938,9 @@ try {
       threadId,
       pullRequestTitle: title,
     }).filter((view) => onlyViews?.includes(view.name) ?? true);
-    const passes = [undefined, 1, 2, 3].map((pass) => capture.filter((view) => view.pass === pass));
+    const passes = [undefined, 1, 2, 3, 4].map((pass) =>
+      capture.filter((view) => view.pass === pass),
+    );
     for (const pass of passes.filter((inPass) => inPass.length > 0))
       for (const theme of THEMES) {
         for (const viewport of WIDTHS) {
