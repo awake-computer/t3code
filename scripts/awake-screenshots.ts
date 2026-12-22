@@ -51,9 +51,11 @@ const DIFF_MARK = "Good to see you";
 // The box names each agent by its driver.
 const SET_UP_CLAUDE = "Set up Claude";
 const SET_UP_CODEX = "Set up Codex";
+// Where the Claude Code a box runs, 2.1.289, sends a member. The page names this host on its buttons.
+const CLAUDE_HOST = "claude.com";
 const CLAUDE_SIGN_IN_URL =
-  "https://claude.ai/oauth/authorize?code=true&redirect_uri=" +
-  encodeURIComponent("https://console.anthropic.com/oauth/code/callback");
+  `https://${CLAUDE_HOST}/cai/oauth/authorize?code=true&redirect_uri=` +
+  encodeURIComponent("https://platform.claude.com/oauth/code/callback");
 // The Permissions-Policy of Awake's gateway. It gives no page from a box the microphone, so Awake
 // Chat draws none of voice's controls: no microphone button, and no way to Voice's settings.
 const GATEWAY_PERMISSIONS =
@@ -512,8 +514,8 @@ function views(input: {
   };
   const openClaude = async (page: Page) => {
     await signInTo(page, SET_UP_CLAUDE);
-    await page.getByRole("button", { name: "Open claude.ai" }).click({ timeout: 30_000 });
-    const code = page.getByRole("textbox", { name: "Code from claude.ai" });
+    await page.getByRole("button", { name: `Open ${CLAUDE_HOST}` }).click({ timeout: 30_000 });
+    const code = page.getByRole("textbox", { name: `Code from ${CLAUDE_HOST}` });
     await code.waitFor({ timeout: 30_000 });
     await page.mouse.move(1, 1);
     return code;
@@ -700,7 +702,7 @@ function views(input: {
       pass: 2,
       open: async (page) => {
         await signInTo(page, SET_UP_CLAUDE);
-        const open = page.getByRole("button", { name: "Open claude.ai" });
+        const open = page.getByRole("button", { name: `Open ${CLAUDE_HOST}` });
         await open.waitFor({ timeout: 30_000 });
       },
     },
@@ -718,7 +720,9 @@ function views(input: {
         await signInTo(page, SET_UP_CLAUDE);
         await page.getByRole("button", { name: "Other ways to sign in" }).click();
         await page.getByRole("button", { name: "Use a terminal" }).click();
-        await page.getByRole("button", { name: "Open claude.ai" }).waitFor({ state: "detached" });
+        await page
+          .getByRole("button", { name: `Open ${CLAUDE_HOST}` })
+          .waitFor({ state: "detached" });
         // The terminal draws on a canvas, so the login's words are given time.
         await page.waitForTimeout(3_000);
         await page.mouse.move(1, 1);
@@ -739,7 +743,7 @@ function views(input: {
         if (NodeFS.existsSync(claudeSignedIn)) await page.goto(`${boxOrigin}/welcome`);
         else {
           const code = await openClaude(page);
-          await code.fill("a-code-from-claude.ai");
+          await code.fill("a-one-time-code");
           await page.getByRole("button", { name: "Finish" }).click();
         }
         await page.getByText("1 agent ready.").waitFor({ timeout: 60_000 });
@@ -947,7 +951,7 @@ try {
             return route.fulfill({ response, headers });
           });
           // A sign-in's page opens in a tab of its own, and nothing here leaves this machine.
-          await context.route("https://claude.ai/**", (route) => route.fulfill({ body: "" }));
+          await context.route(`https://${CLAUDE_HOST}/**`, (route) => route.fulfill({ body: "" }));
           const page = await context.newPage();
           context.on("page", (opened) => void opened.close());
           page.on("pageerror", (error) => pageErrors.push(redact(error.message)));
