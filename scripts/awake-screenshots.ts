@@ -1,7 +1,8 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-fetch, effecttsgo/global-timers -- a CI script around a built server and a browser, outside any Effect.
-// Seeds T3 Code with its own provider fixtures, sets Awake's theme as a box does, and captures
-// Awake Chat's main views in Paper and Soft dark at three widths. Every capture is attempted, and
-// the run fails if any of them never showed what it waits for.
+// Seeds T3 Code with its own provider fixtures, sets Awake's theme and gives the browser a session
+// as a box does, and captures Awake Chat's main views in Paper and Soft dark at three widths. Every
+// capture is attempted, and the run fails if any of them never showed what it waits for. The
+// workflow runs it under a box's managed policy, assets/awake/awake-policy.json.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -24,6 +25,8 @@ const { values: options } = NodeUtil.parseArgs({
     theme: { type: "string", default: NodePath.join(repoRoot, "assets/awake/awake-theme.json") },
     "pull-request": { type: "string", default: "pingdotgg/t3code#30498" },
     port: { type: "string", default: "47731" },
+    // Only these views, by name, comma-separated, for a look at a change.
+    views: { type: "string" },
   },
 });
 
@@ -31,6 +34,10 @@ const T3 = NodePath.join(repoRoot, "apps/server/dist/bin.mjs");
 const FIXTURES = NodePath.join(repoRoot, "apps/server/src/provider");
 const out = NodePath.resolve(options.out);
 const origin = `http://127.0.0.1:${options.port}`;
+// The box by a name of its own, as its member's browser has it. There T3 Code signs an agent in
+// with a code to paste or enter, where on the server's own machine it waits for a callback.
+const boxOrigin = `http://maya-chen.localhost:${options.port}`;
+const onlyViews = options.views?.split(",");
 const [pullRequestRepository = "", pullRequestNumber = ""] = options["pull-request"].split("#");
 
 const USER_MESSAGE =
@@ -41,9 +48,12 @@ const REPLY =
 const REPLY_MARK = "review it in the diff";
 // A line only the diff shows: the reply never quotes the code.
 const DIFF_MARK = "Good to see you";
-const SIGNED_OUT_MARK = "opens a terminal here and runs";
-// The box names the agent by its driver: "Claude".
-const SIGN_IN = "Sign in to Claude";
+// The box names each agent by its driver.
+const SET_UP_CLAUDE = "Set up Claude";
+const SET_UP_CODEX = "Set up Codex";
+const CLAUDE_SIGN_IN_URL =
+  "https://claude.ai/oauth/authorize?code=true&redirect_uri=" +
+  encodeURIComponent("https://console.anthropic.com/oauth/code/callback");
 // The Permissions-Policy of Awake's gateway. It gives no page from a box the microphone, so Awake
 // Chat draws none of voice's controls: no microphone button, and no way to Voice's settings.
 const GATEWAY_PERMISSIONS =
@@ -202,7 +212,16 @@ for (const dir of [home, t3Home, bin, homeRepo, pullRequestRepo, out]) {
   NodeFS.mkdirSync(dir, { recursive: true });
 }
 
-// The agents' stand-ins are on the PATH, so Sign in shows the command a box runs.
+const codexScript = NodePath.join(scratch, "codex-script.json");
+// A Mac's server takes PATH from the login shell, and its terminals too, where a name can be the
+// person's own agent, whose login must never run here.
+// oxlint-disable-next-line t3code/no-global-process-runtime -- a script outside any Effect.
+const onMac = NodeOS.platform() === "darwin";
+// Claude Code is signed in once the first file is there, and Codex signed out while the second is.
+const claudeSignedIn = NodePath.join(scratch, "claude-signed-in");
+const codexSignedOut = NodePath.join(scratch, "codex-signed-out");
+
+// The agents' stand-ins are on the PATH, so a sign-in's terminal shows the command a box runs.
 const baseEnv: Record<string, string> = {
   PATH: [bin, process.env.PATH ?? ""].join(NodePath.delimiter),
   HOME: home,
@@ -218,6 +237,9 @@ const serverEnv: Record<string, string> = {
   AWAKE_BOX_NAME: "maya-chen",
   T3CODE_SERVER_BROWSER_SANDBOX: "0",
   AWAKE_CONSOLE_ORIGIN: CONSOLE_ORIGIN,
+  // For the agents' stand-ins: a box's policy takes an agent's own variables out of its settings.
+  T3_CODEX_COLLAB_SCRIPT: codexScript,
+  T3_CLAUDE_LOGIN_MARKER: claudeSignedIn,
   ...(headlessShell ? { T3CODE_SERVER_BROWSER_EXECUTABLE: headlessShell } : {}),
   ...(process.env.GH_TOKEN ? { GH_TOKEN: process.env.GH_TOKEN } : {}),
 };
@@ -301,6 +323,46 @@ function seedRepositories() {
   git(pullRequestRepo, "remote", "add", "origin", remote);
 }
 
+// The session boxd issues a member's browser (Awake's FDD-0053 §6.3): T3 Code's standard scopes but
+// relay's, access's and environment:maintain. A box's policy makes no pairing link.
+const SESSION_SCOPES = [
+  "orchestration:read",
+  "orchestration:operate",
+  "settings:write",
+  "providers:manage",
+  "preview:operate",
+  "diagnostics:read",
+  "terminal:read",
+  "terminal:operate",
+  "source-control:write",
+  "filesystem:read",
+  "filesystem:write",
+];
+
+// Claude Code's own `auth` commands, as its CLI runs them over pipes: a link, a prompt, then the
+// code on stdin. Anything else is T3 Code's fixture, beside it, at the version Awake pins.
+const CLAUDE = `#!${process.execPath}
+import * as NodeFS from "node:fs";
+const signedIn = process.env.T3_CLAUDE_LOGIN_MARKER;
+const [group, command] = process.argv.slice(2);
+if (group === "--version") console.log("2.1.289 (Claude Code)");
+else if (group !== "auth") await import("./claudeFixture.mjs");
+else if (command === "status") {
+  const loggedIn = NodeFS.existsSync(signedIn);
+  console.log(JSON.stringify({ loggedIn }));
+  process.exitCode = loggedIn ? 0 : 1;
+} else if (command === "login") {
+  console.log("Opening browser to sign in…");
+  console.log("If the browser didn't open, visit: ${CLAUDE_SIGN_IN_URL}");
+  process.stdout.write("Paste code here if prompted > ");
+  process.stdin.once("data", () => {
+    NodeFS.writeFileSync(signedIn, "");
+    console.log("Login successful.");
+    process.exit(0);
+  });
+}
+`;
+
 // T3 Code's own test fixtures stand in for the agents: Codex answers one turn, and Claude Code
 // reports no sign-in.
 function writeProviderSettings() {
@@ -312,12 +374,41 @@ function writeProviderSettings() {
   };
   const codex = fixture("testFixtures/codexCollabMockPeer.sh", "codex", 0o755);
   const peerPath = fixture("testFixtures/codexCollabMockPeer.mjs", "codexCollabMockPeer.mjs");
+  let peer = NodeFS.readFileSync(peerPath, "utf8");
+  const inPeer = (what: string, now: string, then: string) => {
+    if (!peer.includes(now)) throw new Error(`The Codex peer's ${what} moved.`);
+    peer = peer.replace(now, then);
+  };
   // The peer calls itself Codex 0.0.0, which T3 Code refuses to run; Awake pins Codex 0.160.0.
-  const peer = NodeFS.readFileSync(peerPath, "utf8");
-  if (!peer.includes("t3-collab-mock/0.0.0")) throw new Error("The Codex peer's version moved.");
-  NodeFS.writeFileSync(peerPath, peer.replace("t3-collab-mock/0.0.0", "t3-collab-mock/0.160.0"));
+  inPeer("version", "t3-collab-mock/0.0.0", "t3-collab-mock/0.160.0");
+  // It's always signed in, and answers no sign-in.
+  inPeer(
+    "account",
+    'result: { account: script.account ?? { type: "apiKey" }, requiresOpenaiAuth: false },',
+    `result: NodeFS.existsSync(${JSON.stringify(codexSignedOut)})
+        ? { account: null, requiresOpenaiAuth: true }
+        : { account: { type: "apiKey" }, requiresOpenaiAuth: false },`,
+  );
+  const deviceCode = {
+    type: "chatgptDeviceCode",
+    loginId: "awake-screenshots",
+    verificationUrl: "https://auth.openai.com/codex/device",
+    userCode: "K7QF-2MXD",
+  };
+  inPeer(
+    "sign-in",
+    '  if (method === "account/read") {',
+    `  if (method === "account/login/start") {
+    write({ id, result: ${JSON.stringify(deviceCode)} });
+    return;
+  }
+  if (method === "account/read") {`,
+  );
+  NodeFS.writeFileSync(peerPath, peer);
   const wirePath = fixture("testFixtures/codexMultiAgentWire.json", "codexMultiAgentWire.json");
-  const claude = fixture("testing/ProviderInstanceRegistryLive.fixture.mjs", "claude", 0o755);
+  fixture("testing/ProviderInstanceRegistryLive.fixture.mjs", "claudeFixture.mjs");
+  const claude = NodePath.join(bin, "claude");
+  NodeFS.writeFileSync(claude, CLAUDE, { mode: 0o755 });
 
   const wire = jsonFrom<{
     readonly responses: {
@@ -326,7 +417,6 @@ function writeProviderSettings() {
     };
   }>(NodeFS.readFileSync(wirePath, "utf8"), "{");
   const threadId = wire.responses.threadStart.thread.id;
-  const codexScript = NodePath.join(scratch, "codex-script.json");
   NodeFS.writeFileSync(
     codexScript,
     JSON.stringify({
@@ -351,7 +441,8 @@ function writeProviderSettings() {
     }),
   );
 
-  const variable = (name: string, value: string) => ({ name, value, sensitive: false });
+  // A box finds its agents by name on the PATH.
+  const config = (binaryPath: string) => ({ enabled: true, ...(onMac ? { binaryPath } : {}) });
   const settingsPath = NodePath.join(t3Home, "userdata", "settings.json");
   NodeFS.mkdirSync(NodePath.dirname(settingsPath), { recursive: true });
   const settings = {
@@ -359,19 +450,8 @@ function writeProviderSettings() {
     backgroundActivity: { profile: "battery-saver" },
     defaultModelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
     providerInstances: {
-      codex: {
-        driver: "codex",
-        enabled: true,
-        environment: [variable("T3_CODEX_COLLAB_SCRIPT", codexScript)],
-        config: { enabled: true, binaryPath: codex },
-      },
-      claudeAgent: {
-        driver: "claudeAgent",
-        enabled: true,
-        // The fixture is signed out while this file is missing.
-        environment: [variable("T3_CLAUDE_LOGIN_MARKER", NodePath.join(scratch, "signed-in"))],
-        config: { enabled: true, binaryPath: NodePath.basename(claude) },
-      },
+      codex: { driver: "codex", enabled: true, config: config(codex) },
+      claudeAgent: { driver: "claudeAgent", enabled: true, config: config(claude) },
     },
   };
   NodeFS.writeFileSync(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
@@ -397,8 +477,11 @@ interface View {
   readonly open: (page: Page) => Promise<void>;
   /** The widths it's captured at, where not every one. */
   readonly widths?: ReadonlyArray<number>;
-  /** Captured after every other view, since it starts a thread of its own. */
-  readonly last?: boolean;
+  /**
+   * Captured after the views with none: 1 starts a thread of its own, 2 signs the box's agents out,
+   * and 3 signs one in, which the server remembers.
+   */
+  readonly pass?: 1 | 2 | 3;
 }
 
 function views(input: {
@@ -409,6 +492,31 @@ function views(input: {
   const openThread = async (page: Page) => {
     await page.goto(`${origin}/${input.environmentId}/${input.threadId}`);
     await page.getByText(REPLY_MARK).first().waitFor({ timeout: 30_000 });
+  };
+  // T3 Code's steps for an agent, on a box whose agents are both signed out. Claude's open as a
+  // member gets to them, from Set up in a chat. The page reads each agent's status as it opens.
+  const signInTo = async (page: Page, setUp: typeof SET_UP_CLAUDE | typeof SET_UP_CODEX) => {
+    NodeFS.rmSync(claudeSignedIn, { force: true });
+    NodeFS.writeFileSync(codexSignedOut, "");
+    await page.goto(`${boxOrigin}/welcome`);
+    for (const name of [SET_UP_CLAUDE, SET_UP_CODEX]) {
+      await page.getByRole("button", { name }).waitFor({ timeout: 60_000 });
+    }
+    if (setUp === SET_UP_CLAUDE) {
+      await page.goto(`${boxOrigin}/`);
+      await page.waitForURL(/\/draft\//, { timeout: 30_000 });
+    }
+    await page.getByRole("button", { name: setUp }).first().click({ timeout: 30_000 });
+    await page.waitForURL(/\/welcome/, { timeout: 30_000 });
+    await page.mouse.move(1, 1);
+  };
+  const openClaude = async (page: Page) => {
+    await signInTo(page, SET_UP_CLAUDE);
+    await page.getByRole("button", { name: "Open claude.ai" }).click({ timeout: 30_000 });
+    const code = page.getByRole("textbox", { name: "Code from claude.ai" });
+    await code.waitFor({ timeout: 30_000 });
+    await page.mouse.move(1, 1);
+    return code;
   };
   const pullRequest = new URLSearchParams({
     repository: pullRequestRepository,
@@ -440,7 +548,7 @@ function views(input: {
       // Chat's Browser panel on a dev server's page, as Awake's console opens a terminal's link to
       // the box's own address (FDD-0060 §5.4), beside the thread.
       name: "browser",
-      last: true,
+      pass: 1,
       open: async (page) => {
         const chat = page.frameLocator("#chat");
         const chatFrame = () => page.frames().find((frame) => frame.url().startsWith(origin));
@@ -570,11 +678,12 @@ function views(input: {
       open: async (page) => {
         await page.goto(`${origin}/`);
         await page.waitForURL(/\/draft\//, { timeout: 30_000 });
-        await page.getByText(SIGNED_OUT_MARK).first().waitFor({ timeout: 30_000 });
+        const setUp = page.getByRole("button", { name: SET_UP_CLAUDE });
+        await setUp.first().waitFor({ timeout: 30_000 });
       },
     },
     {
-      // Claude Code's Sign in, under its row and in its Status.
+      // Claude Code's account, with its ways to sign in.
       name: "providers",
       open: async (page) => {
         const target = new URLSearchParams({
@@ -582,38 +691,73 @@ function views(input: {
           instanceId: "claudeAgent",
         });
         await page.goto(`${origin}/settings/providers?${target.toString()}`);
-        await page.getByRole("button", { name: SIGN_IN }).first().waitFor({ timeout: 30_000 });
+        const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+        await signIn.first().waitFor({ timeout: 30_000 });
       },
     },
     {
-      // The signed-out composer's Sign in: its terminal drawer running Claude Code's login, whose
-      // stand-in waits quietly.
       name: "sign-in",
+      pass: 2,
       open: async (page) => {
-        await page.goto(`${origin}/`);
-        await page.waitForURL(/\/draft\//, { timeout: 30_000 });
-        await page.getByRole("button", { name: SIGN_IN }).first().click({ timeout: 30_000 });
-        await page
-          .locator('[data-thread-terminal-drawer][data-terminal-owner="drawer"]')
-          .first()
-          .waitFor({ timeout: 30_000 });
-        // The terminal draws on a canvas, so the shell's echo of the command is given time.
-        await page.waitForTimeout(2_000);
+        await signInTo(page, SET_UP_CLAUDE);
+        const open = page.getByRole("button", { name: "Open claude.ai" });
+        await open.waitFor({ timeout: 30_000 });
+      },
+    },
+    {
+      name: "sign-in-code",
+      pass: 2,
+      open: async (page) => void (await openClaude(page)),
+    },
+    {
+      // Claude Code's own login in a terminal, for a member who'd rather.
+      name: "sign-in-terminal",
+      pass: 2,
+      open: async (page) => {
+        if (onMac) throw new Error("Capture this view on Linux.");
+        await signInTo(page, SET_UP_CLAUDE);
+        await page.getByRole("button", { name: "Other ways to sign in" }).click();
+        await page.getByRole("button", { name: "Use a terminal" }).click();
+        await page.getByRole("button", { name: "Open claude.ai" }).waitFor({ state: "detached" });
+        // The terminal draws on a canvas, so the login's words are given time.
+        await page.waitForTimeout(3_000);
+        await page.mouse.move(1, 1);
+      },
+    },
+    {
+      name: "sign-in-codex",
+      pass: 2,
+      open: async (page) => {
+        await signInTo(page, SET_UP_CODEX);
+        await page.getByRole("button", { name: "Copy code" }).waitFor({ timeout: 30_000 });
+      },
+    },
+    {
+      name: "signed-in",
+      pass: 3,
+      open: async (page) => {
+        if (NodeFS.existsSync(claudeSignedIn)) await page.goto(`${boxOrigin}/welcome`);
+        else {
+          const code = await openClaude(page);
+          await code.fill("a-code-from-claude.ai");
+          await page.getByRole("button", { name: "Finish" }).click();
+        }
+        await page.getByText("1 agent ready.").waitFor({ timeout: 60_000 });
         await page.mouse.move(1, 1);
       },
     },
     // The thread's banner once its box's connection drops: T3 Code's own words where Awake's
     // gateway answers nothing; Awake's where it says Chat asked it to wake the box, and where it
     // says the box is waking (Awake's FDD-0024).
-    { name: "box-reconnecting", last: true, open: droppedBox(openThread, null, /did not answer/) },
+    { name: "box-reconnecting", pass: 1, open: droppedBox(openThread, null, /did not answer/) },
     {
       name: "box-asked",
-      last: true,
+      pass: 1,
       open: droppedBox(openThread, ASKED_BOX, /^Asked Awake to wake it/),
     },
     {
       name: "box-waking",
-      last: true,
+      pass: 1,
       open: droppedBox(openThread, WAKING_BOX, /^Waking for \d+ s/),
     },
   ];
@@ -739,10 +883,12 @@ try {
     fail("reading the pull request's title", error);
     return pullRequestNumber;
   });
-  const pairing = jsonFrom<{ readonly pairUrl: string }>(
-    t3(["auth", "pairing", "create", "--base-url", origin, "--json"], serverEnv),
-    "{",
-  );
+  const issue = ["auth", "session", "issue", "--ttl", "8h", "--json"];
+  const scopes = SESSION_SCOPES.flatMap((scope) => ["--scope", scope]);
+  const { token } = jsonFrom<{ readonly token: string }>(t3([...issue, ...scopes], serverEnv), "{");
+  const { auth } = (await (await fetch(`${origin}/api/auth/session`)).json()) as {
+    readonly auth: { readonly sessionCookieName: string };
+  };
 
   // Every capture answers Chat's documents itself (below), and Chrome takes a page answered that
   // way for a public one, whose socket to this machine it would refuse.
@@ -750,29 +896,34 @@ try {
     args: ["--disable-features=LocalNetworkAccessChecks,LocalNetworkAccessChecksWebSockets"],
   });
   try {
-    const pairingContext = await browser.newContext({ viewport: WIDTHS[0] });
-    const pairingPage = await pairingContext.newPage();
-    await pairingPage.goto(pairing.pairUrl);
-    await pairingPage.waitForURL((url) => !url.pathname.startsWith("/pair"), { timeout: 60_000 });
+    const signedIn = await browser.newContext({ viewport: WIDTHS[0] });
+    await signedIn.addCookies(
+      [origin, boxOrigin].map((url) => ({ name: auth.sessionCookieName, value: token, url })),
+    );
+    const firstPage = await signedIn.newPage();
     // The box's default theme is adopted once the client has the server's settings. The page
     // navigates meanwhile, which can cut a read short.
     const adopted = () =>
-      pairingPage
+      firstPage
         .evaluate("localStorage.getItem('t3code:theme') === 'awake'")
         .then((value) => value === true)
         .catch(() => false);
-    await waitFor(adopted, "Awake's theme to be adopted", 30_000).catch((error: unknown) =>
-      fail("adopting Awake's theme", error),
-    );
-    const storageState = await pairingContext.storageState();
-    await pairingContext.close();
+    for (const base of [origin, boxOrigin]) {
+      await firstPage.goto(base);
+      await waitFor(adopted, "Awake's theme to be adopted", 30_000).catch((error: unknown) =>
+        fail("adopting Awake's theme", error),
+      );
+    }
+    const storageState = await signedIn.storageState();
+    await signedIn.close();
 
     const capture = views({
       environmentId: descriptor.environmentId,
       threadId,
       pullRequestTitle: title,
-    });
-    for (const pass of [capture.filter((view) => !view.last), capture.filter((view) => view.last)])
+    }).filter((view) => onlyViews?.includes(view.name) ?? true);
+    const passes = [undefined, 1, 2, 3].map((pass) => capture.filter((view) => view.pass === pass));
+    for (const pass of passes.filter((inPass) => inPass.length > 0))
       for (const theme of THEMES) {
         for (const viewport of WIDTHS) {
           const context = await browser.newContext({
@@ -784,16 +935,21 @@ try {
           // Chat's documents answer as Awake's gateway answers them. It sets the whole content
           // policy over the box's, so T3 Code's own refusal to be framed goes, and it gives no
           // page from a box the microphone.
-          await context.route(`${origin}/**`, async (route) => {
-            if (route.request().resourceType() !== "document") return route.fallback();
-            const response = await route.fetch();
+          await context.route(/^http:\/\/(127\.0\.0\.1|maya-chen\.localhost):/, async (route) => {
+            const url = route.request().url();
+            const isChat = url.startsWith(origin) || url.startsWith(boxOrigin);
+            if (!isChat || route.request().resourceType() !== "document") return route.fallback();
+            const response = await route.fetch({ url: url.replace(boxOrigin, origin) });
             const headers = { ...response.headers() };
             headers["permissions-policy"] = GATEWAY_PERMISSIONS;
             delete headers["content-security-policy"];
             delete headers["x-frame-options"];
             return route.fulfill({ response, headers });
           });
+          // A sign-in's page opens in a tab of its own, and nothing here leaves this machine.
+          await context.route("https://claude.ai/**", (route) => route.fulfill({ body: "" }));
           const page = await context.newPage();
+          context.on("page", (opened) => void opened.close());
           page.on("pageerror", (error) => pageErrors.push(redact(error.message)));
           page.on("console", (message) => {
             if (message.type() === "error") pageErrors.push(redact(message.text()));
@@ -865,9 +1021,9 @@ try {
   NodeFS.writeFileSync(NodePath.join(out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 }
 
-// Thirteen views at every width: the framed thread, the Browser panel's, the browser alone's and
-// the dropped box's three among them.
-const expected = THEMES.length * WIDTHS.length * 13;
+// Seventeen views at every width: the framed thread, the Browser panel's, the browser alone's, the
+// dropped box's three and a sign-in's five among them.
+const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 17);
 console.log(`[awake-screenshots] ${String(captured.length)} of ${String(expected)} captured.`);
 if (failures.length > 0 || captured.length !== expected) {
   const log = NodeFS.readFileSync(NodePath.join(out, "server.log"), "utf8").split("\n");

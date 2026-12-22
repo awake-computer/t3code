@@ -1,0 +1,70 @@
+{
+  "schemaVersion": 1,
+  "organization": "Awake",
+  "supportUrl": "https://docs.awake.computer/chat",
+  "settings": {
+    "enableAgentBrowserAccess": {
+      "value": true,
+      "locked": true
+    },
+    "enableProviderUpdateChecks": {
+      "value": false,
+      "locked": true
+    },
+    "guestSharingEnabled": {
+      "value": false,
+      "locked": true
+    },
+    "linkedEnvironmentsEnabled": {
+      "value": false,
+      "locked": true
+    }
+  },
+  "limits": {
+    "maxRuntimeMode": "full-access",
+    "clients": ["local-browser"],
+    "connect": false,
+    "webhookTasks": false,
+    "browserCookieImport": false,
+    "telemetry": false,
+    "providers": {
+      "allowedDrivers": ["claudeAgent", "codex", "antigravity"],
+      "instances": {
+        "antigravity": {
+          "locked": true,
+          "binaryPath": "/opt/awake/bin/agy"
+        },
+        "codex": {
+          "locked": true
+        }
+      },
+      "runtimeModes": {
+        "codex": {
+          "approval-required": {
+            "approvalPolicy": "untrusted",
+            "sandbox": "config"
+          },
+          "auto": {
+            "approvalPolicy": "on-request",
+            "sandbox": "config"
+          },
+          "auto-accept-edits": {
+            "approvalPolicy": "on-request",
+            "sandbox": "config"
+          },
+          "full-access": {
+            "approvalPolicy": "never",
+            "sandbox": "danger-full-access"
+          }
+        }
+      }
+    },
+    "updates": {
+      "mode": "off"
+    },
+    "editor": {
+      "urlTemplate": "https://app.awake.computer/ide#host={host}&path={path}&kind={kind}",
+      "label": "IDE"
+    }
+  }
+}

@@ -1,10 +1,11 @@
 name: Awake screenshots
 
 # Awake Chat's main views, for review: a thread with a reply, a pull request, a diff, Settings, the
-# signed-out composer, Settings' providers and a Sign in's terminal, in Paper and Soft dark at
+# signed-out composer, Settings' providers and an agent's sign-in, in Paper and Soft dark at
 # 1440, 1024 and 375 wide. The server is T3 Code's own, built as the release builds it and seeded
-# by scripts/awake-screenshots.ts with T3 Code's own provider fixtures, with Awake's theme set as a
-# box sets it. The PNGs, the server's log and a summary are the run's artifact, awake-screenshots.
+# by scripts/awake-screenshots.ts with T3 Code's own provider fixtures, under the managed policy of a
+# member's box, with the session and the theme a box gives it. The PNGs, the server's log and a
+# summary are the run's artifact, awake-screenshots.
 #
 # It runs on a release tag, by hand, and on a push to awake that changes it.
 
@@ -15,6 +16,7 @@ on:
     paths:
       - .github/workflows/awake-screenshots.yml
       - scripts/awake-screenshots.ts
+      - assets/awake/awake-policy.json
       - assets/awake/awake-theme.json
   workflow_dispatch:
 
@@ -57,6 +59,10 @@ jobs:
 
       - name: Install Chromium
         run: node scripts/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+
+      # What Awake renders for a member's own box under Full. The server reads no other place.
+      - name: Install a box's managed policy
+        run: sudo install -D -m 0644 assets/awake/awake-policy.json /etc/t3code/policy.json
 
       # The job's own token reads the pull request, as a person's GitHub sign-in would.
       - name: Seed and capture
