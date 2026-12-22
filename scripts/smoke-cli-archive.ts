@@ -101,6 +101,8 @@ const smokeCliArchive = Effect.fn("smokeCliArchive")(function* (input: {
   for (const required of [
     executable,
     path.join(contentDir, "LICENSE"),
+    path.join(contentDir, "licenses/LGPL-3.0.txt"),
+    path.join(contentDir, "licenses/GPL-3.0.txt"),
     path.join(contentDir, "client/index.html"),
     path.join(contentDir, "client/.vite/manifest.json"),
     ...(platform === "linux" ? [bundledLibatomic, `${bundledLibatomic}.LICENSE`] : []),

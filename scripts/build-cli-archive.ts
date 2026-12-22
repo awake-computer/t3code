@@ -677,6 +677,12 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   // MIT requires the copyright and permission notice in every copy.
   yield* fs.copyFile(path.join(repoRoot, "LICENSE"), path.join(contentDir, "LICENSE"));
+  // The MP3 encoder, @breezystack/lamejs, is under the LGPL, whose text must come with it, as must
+  // the GPL's, which it builds on. The package ships neither.
+  yield* fs.copy(
+    path.join(repoRoot, "third-party-licenses/gnu"),
+    path.join(contentDir, "licenses"),
+  );
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
   yield* stageRuntimeExternals({
