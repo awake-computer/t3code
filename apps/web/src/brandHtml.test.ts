@@ -1,9 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off - reads the real index.html from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- reads the real index.html from disk.
 import * as NodeFSP from "node:fs/promises";
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { brandHtmlPlugin, brandIndexHtml, resolveAppBrand } from "../vite/brandHtml";
+import { brandHtmlPlugin, brandIndexHtml, brandPage, resolveAppBrand } from "../vite/brandHtml";
 
 describe("brandIndexHtml", () => {
   it("puts Awake's name, mark and grounds on the page before the app mounts", async () => {
@@ -25,11 +25,30 @@ describe("brandIndexHtml", () => {
     expect(branded.split("<script>").length - 1).toBe(1);
     expect(branded).not.toContain("desktopBridge?.getAppBranding");
     expect(branded).not.toContain("getDatabaseMigrationProgress");
-    expect(branded).toContain('<p id="boot-shell-progress"');
+    expect(branded).not.toContain('id="boot-shell-progress');
+    expect(branded).toContain('<img id="boot-shell-logo"');
   });
 
-  it("refuses a page it cannot brand whole", () => {
+  it("refuses a page it cannot brand whole", async () => {
     expect(() => brandIndexHtml("<title>T3 Code</title>")).toThrow(/index.html should hold/);
+    const html = await NodeFSP.readFile(new URL("../index.html", import.meta.url), "utf8");
+    for (const part of [
+      '<div id="boot-shell-progress" hidden>',
+      "window.desktopBridge?.getDatabaseMigrationProgress",
+      "window.desktopBridge?.getAppBranding",
+      "<title>T3 Code</title>",
+    ]) {
+      expect(() => brandIndexHtml(html.replace(part, ""))).toThrow(/index.html should hold/);
+    }
+  });
+});
+
+describe("brandPage", () => {
+  it("leaves the EPUB preview as it is, and refuses a page it does not know", async () => {
+    const epub = await NodeFSP.readFile(new URL("../epub-preview.html", import.meta.url), "utf8");
+    expect(brandPage(epub, "/epub-preview.html")).toBe(epub);
+    expect(epub).not.toContain("T3 Code");
+    expect(() => brandPage(epub, "/another.html")).toThrow(/index.html should hold/);
   });
 });
 

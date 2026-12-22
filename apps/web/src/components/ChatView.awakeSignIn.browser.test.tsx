@@ -35,7 +35,7 @@ import {
 } from "../../test/fakeEnvironment";
 import { render } from "../../test/render";
 
-// The socket is the only fake layer; see test/appScenarios.renders.tsx.
+// The socket is the only fake layer.
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
     importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
@@ -44,11 +44,6 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   ]);
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
-
-vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
-  ...(await original()),
-  trackRpcRequestSent: () => {},
-}));
 
 vi.mock(import("~/branding"), async (original) => ({
   ...(await original()),
@@ -66,6 +61,8 @@ const signedOutClaude: ServerProvider = {
   status: "error",
   auth: { status: "unauthenticated" },
   message: "Claude Code is not authenticated. Run `claude auth login` and try again.",
+  // As a box's server reports it: neither T3 Code's own sign-in nor its installer.
+  setup: { canAuthenticate: false, canInstall: false },
   checkedAt: "2026-11-06T00:00:00.000Z",
   models: [
     { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },

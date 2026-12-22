@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The file is a real one, as a host writes it.
+// oxlint-disable effecttsgo/node-builtin-import -- The file is a real one, as a host writes it.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

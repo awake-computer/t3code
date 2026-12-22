@@ -6,19 +6,33 @@ import {
   type ProviderDriverKind,
   type RuntimeMode,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
-import { useServerConfigs } from "./entities";
+import { serverEnvironment } from "./server";
 import { usePrimaryEnvironmentId } from "./environments";
+
+const EMPTY_MANAGED_POLICY_ATOM = Atom.make<ManagedPolicySummary | undefined>(undefined).pipe(
+  Atom.withLabel("web-managed-policy:empty"),
+);
+
+const managedPolicyAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get): ManagedPolicySummary | undefined =>
+      get(serverEnvironment.configValueAtom(environmentId))?.managedPolicy,
+  ).pipe(Atom.withLabel(`web-managed-policy:${environmentId}`)),
+);
 
 /** The policy an environment's administrator applies, or undefined when it is unmanaged. */
 export function useManagedPolicy(
   environmentId: EnvironmentId | null | undefined,
 ): ManagedPolicySummary | undefined {
-  const serverConfigs = useServerConfigs();
-  return environmentId == null ? undefined : serverConfigs.get(environmentId)?.managedPolicy;
+  return useAtomValue(
+    environmentId == null ? EMPTY_MANAGED_POLICY_ATOM : managedPolicyAtomFamily(environmentId),
+  );
 }
 
 export function usePrimaryManagedPolicy(): ManagedPolicySummary | undefined {
@@ -47,20 +61,20 @@ export function firstManagedDenial(
 export function providerUnavailableLine(
   policy: ManagedPolicySummary | undefined,
   driver: ProviderDriverKind,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   if (policy === undefined || isManagedDriverAllowed(policy, driver)) return undefined;
-  return resolve(msg("Not allowed by {organization}", { organization: policy.organization }));
+  return resolve(msg`Not allowed by ${{ organization: policy.organization }}`);
 }
 
 /** What a mode above the policy's ceiling reads where it is offered, or undefined when allowed. */
 export function runtimeModeUnavailableLine(
   policy: ManagedPolicySummary | undefined,
   mode: RuntimeMode,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   return policy !== undefined && isRuntimeModeAbove(mode, policy.limits?.maxRuntimeMode)
-    ? resolve(msg("Not allowed by {organization}", { organization: policy.organization }))
+    ? resolve(msg`Not allowed by ${{ organization: policy.organization }}`)
     : undefined;
 }
 
@@ -69,15 +83,10 @@ export function runtimeModeRefusal(
   policy: ManagedPolicySummary | undefined,
   mode: RuntimeMode,
   label: string,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   return policy !== undefined && isRuntimeModeAbove(mode, policy.limits?.maxRuntimeMode)
-    ? resolve(
-        msg("{mode} is not allowed by {organization}.", {
-          mode: label,
-          organization: policy.organization,
-        }),
-      )
+    ? resolve(msg`${{ mode: label }} is not allowed by ${{ organization: policy.organization }}.`)
     : undefined;
 }
 
@@ -89,29 +98,21 @@ export function runtimeModeRefusal(
 export function webhookTasksUnavailableLine(
   policy: ManagedPolicySummary | undefined,
   awakeApp: string | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   if (policy === undefined || policy.limits?.webhookTasks !== false) return undefined;
   return awakeApp !== undefined
-    ? resolve(msg("Webhook tasks are not available in {app}.", { app: awakeApp }))
-    : resolve(
-        msg("Webhook tasks are not allowed by {organization}.", {
-          organization: policy.organization,
-        }),
-      );
+    ? resolve(msg`Webhook tasks are not available in ${{ app: awakeApp }}.`)
+    : resolve(msg`Webhook tasks are not allowed by ${{ organization: policy.organization }}.`);
 }
 
 /** What usage-data notices say when the policy turns product analytics off. */
 export function managedTelemetryOffMessage(
   policy: ManagedPolicySummary | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   return policy?.limits?.telemetry === false
-    ? resolve(
-        msg("{organization} turned off anonymous usage data.", {
-          organization: policy.organization,
-        }),
-      )
+    ? resolve(msg`${{ organization: policy.organization }} turned off product usage data.`)
     : undefined;
 }
 
@@ -129,7 +130,7 @@ export interface ManagedInstanceLocks {
 export function managedInstanceLocks(
   policy: ManagedPolicySummary | undefined,
   driver: ProviderDriverKind,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ManagedInstanceLocks | undefined {
   const paths = policy?.limits?.providers?.lockedInstanceFields?.[driver];
   if (policy === undefined || paths === undefined || paths.length === 0) return undefined;
@@ -139,6 +140,6 @@ export function managedInstanceLocks(
     configKeys: fieldsUnder("config."),
     environmentNames: fieldsUnder("environment."),
     wholeEnvironment: paths.includes("environment"),
-    reason: resolve(msg("Managed by {organization}.", { organization: policy.organization })),
+    reason: resolve(msg`Managed by ${{ organization: policy.organization }}.`),
   };
 }

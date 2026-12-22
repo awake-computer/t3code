@@ -1,5 +1,6 @@
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { LinkedPrompt } from "@t3tools/shared/promptLinks";
+import { useMessages } from "gt-react";
 import { useEffect, useEffectEvent } from "react";
 
 import { awakeConsoleCompose, awakeHomeProject } from "~/awakeConsole";
@@ -18,6 +19,7 @@ import { placeLinkedPrompt } from "./promptLinks/linkedPrompt";
  * prompt link's is, for the member to read and send (Awake's FDD-0062 §6.15). It renders nothing.
  */
 export function AwakeConsoleCompose() {
+  const m = useMessages();
   const handleNewThread = useNewThreadHandler();
   const { scratchEnvironmentId, openScratchProject } = useScratchProject();
 
@@ -34,7 +36,7 @@ export function AwakeConsoleCompose() {
     const projectRef = scopeProjectRef(project.environmentId, project.id);
     const opened = await handleNewThread(projectRef).catch(() => null);
     if (opened === null) return false;
-    placeLinkedPrompt(opened.draftId, prompt, [], "awake");
+    placeLinkedPrompt(opened.draftId, prompt, [], m, "awake");
     // A new thread's composer takes the focus as it opens, but a draft open already doesn't.
     requestAnimationFrame(() => requestAnimationFrame(dispatchSnapShotComposerFocus));
     return true;

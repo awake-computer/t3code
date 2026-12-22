@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Read at each launch, outside the Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- Read at each launch, outside the Effect runtime.
 import * as NodeFS from "node:fs";
 
 /**

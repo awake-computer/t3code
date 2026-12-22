@@ -28,7 +28,7 @@ type SignInCommand = (
   provider: ServerProvider,
   settings: ServerSettings,
   platform: ExecutionEnvironmentPlatformOs,
-) => string;
+) => string | null;
 
 /**
  * Each agent's own CLI login, by driver, with the instance's binary: an agent offers Sign in only
@@ -38,8 +38,10 @@ type SignInCommand = (
  */
 const AWAKE_SIGN_IN_COMMANDS: Readonly<Record<string, SignInCommand>> = {
   claudeAgent: resolveOnboardingProviderLoginCommand,
-  codex: (provider, settings, platform) =>
-    `${resolveOnboardingProviderLoginCommand(provider, settings, platform)} --device-auth`,
+  codex: (provider, settings, platform) => {
+    const login = resolveOnboardingProviderLoginCommand(provider, settings, platform);
+    return login === null ? null : `${login} --device-auth`;
+  },
   // `agy acp` runs on the CLI's own sign-in (FDD-0053 §6.12), made by `agy`, by any method.
   antigravity: (provider, settings, platform) => {
     const config = decodeAntigravitySettings(
@@ -73,9 +75,8 @@ export function awakeSignInCommand(
   platform: ExecutionEnvironmentPlatformOs,
   awake = IS_AWAKE_BRAND,
 ): string | undefined {
-  return awake
-    ? AWAKE_SIGN_IN_COMMANDS[provider.driver]?.(provider, settings, platform)
-    : undefined;
+  if (!awake) return undefined;
+  return AWAKE_SIGN_IN_COMMANDS[provider.driver]?.(provider, settings, platform) ?? undefined;
 }
 
 /** A sign-in asked for where no thread shows, as in Settings, for the thread shown next to run. */

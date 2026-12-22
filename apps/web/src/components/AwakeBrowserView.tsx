@@ -125,8 +125,8 @@ function AwakeBrowser(props: { readonly environmentId: EnvironmentId }) {
       setActivePreviewTab(threadRef, surface.resourceId);
     }
   };
-  const moveTab = (surfaceId: string, toIndex: number) => {
-    useRightPanelStore.getState().moveSurface(threadRef, surfaceId, toIndex);
+  const moveTabs = (surfaceIds: readonly string[], targetId: string) => {
+    useRightPanelStore.getState().moveSurfaces(threadRef, surfaceIds, targetId);
   };
   const onLinkOpened = (id: number) => {
     setLink((current) => (current?.id === id ? undefined : current));
@@ -149,10 +149,11 @@ function AwakeBrowser(props: { readonly environmentId: EnvironmentId }) {
         terminalLabelsById={NO_TERMINALS}
         onActivate={activateTab}
         onCloseSurface={surfaceClose.closeSurface}
+        onCloseSelectedSurfaces={surfaceClose.closeSelectedSurfaces}
         onCloseOtherSurfaces={surfaceClose.closeOtherSurfaces}
         onCloseSurfacesToRight={surfaceClose.closeSurfacesToRight}
         onCloseAllSurfaces={surfaceClose.closeAllSurfaces}
-        onMoveSurface={moveTab}
+        onMoveSurfaces={moveTabs}
         onCopyFilePath={nothing}
         onAddBrowser={() => addBrowser()}
         onAddBrowserInProfile={addBrowser}

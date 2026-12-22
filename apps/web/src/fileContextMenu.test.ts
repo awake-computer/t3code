@@ -1,32 +1,30 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import {
-  buildFileContextMenuItems,
-  resolveFileContextMenuAbsolutePath,
-  useFileContextMenu,
-} from "./fileContextMenu";
-import { m } from "./i18n/messages";
+import { useFileContextMenu } from "./fileContextMenu";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
+  config: {
+    availableEditors: ["cursor", "file-manager"],
+    shellRevealInFileManager: true,
+    shellRevealInFileManagerKind: "files",
+    environment: { platform: { os: "linux" } },
+  },
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
   openRemoteEditorUrl: vi.fn(async (_url: string) => true),
+  openManagedEditorUrl: vi.fn(async (_url: string) => true),
 }));
 
 vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => ({
-    availableEditors: ["cursor", "file-manager"],
-    shellRevealInFileManager: true,
-    shellRevealInFileManagerKind: "xdg-open",
-    environment: { platform: { os: "linux" } },
-  }),
+  useAtomValue: (_atom: unknown, select: (config: typeof state.config) => unknown) =>
+    select(state.config),
 }));
-vi.mock("gt-react", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("gt-react")>()),
-  useMessages: () => (text: string) => text,
-}));
+vi.mock("gt-react", async (importOriginal) => {
+  const gt = await importOriginal<typeof import("gt-react")>();
+  return { ...gt, useMessages: () => gt.mSource };
+});
 vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
   useEnvironmentScope: () => true,
@@ -38,6 +36,7 @@ vi.mock(import("./remoteOpen"), async (original) => ({
   useRemoteOpenResolution: () => state.remoteOpen,
   useRemoteCapableEditors: () => ["vscode"],
   openRemoteEditorUrl: state.openRemoteEditorUrl,
+  openManagedEditorUrl: state.openManagedEditorUrl,
 }));
 
 const BASE_TARGET = {
@@ -45,40 +44,6 @@ const BASE_TARGET = {
   filePath: "src/index.ts",
   workspaceRoot: "/workspace/project",
 };
-
-describe("resolveFileContextMenuAbsolutePath", () => {
-  it("strips the repository prefix when the repo root is nested in the workspace", () => {
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE_TARGET,
-        workspaceRoot: "/workspace/project/packages/app",
-        repositoryRoot: "/workspace/project",
-        filePath: "packages/app/src/index.ts",
-      }),
-    ).toBe("/workspace/project/packages/app/src/index.ts");
-  });
-
-  it("returns null for paths outside the workspace when a repository root is set", () => {
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE_TARGET,
-        workspaceRoot: "/workspace/project/packages/app",
-        repositoryRoot: "/workspace/project",
-        filePath: "other/src/index.ts",
-      }),
-    ).toBeNull();
-  });
-
-  it("rejects absolute paths without a workspace root, matching diff path resolution", () => {
-    expect(
-      resolveFileContextMenuAbsolutePath({
-        ...BASE_TARGET,
-        workspaceRoot: undefined,
-        filePath: "/absolute/src/index.ts",
-      }),
-    ).toBeNull();
-  });
-});
 
 describe("useFileContextMenu", () => {
   it.each<[string, RemoteOpenResolution]>([
@@ -132,35 +97,50 @@ describe("useFileContextMenu", () => {
       "open-with",
     ]);
     await menu.activate("open", BASE_TARGET);
-    expect(state.openInEditor).toHaveBeenCalledWith({
-      environmentId: BASE_TARGET.environmentId,
-      input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager" },
-    });
+    await menu.activate("editor:cursor", { ...BASE_TARGET, filePath: "report.txt:12" });
+    expect(state.openInEditor.mock.calls).toEqual([
+      [
+        {
+          environmentId: BASE_TARGET.environmentId,
+          input: { cwd: "/workspace/project/src/index.ts", editor: "file-manager", position: {} },
+        },
+      ],
+      [
+        {
+          environmentId: BASE_TARGET.environmentId,
+          input: { cwd: "/workspace/project/report.txt:12", editor: "cursor", position: {} },
+        },
+      ],
+    ]);
   });
-});
 
-describe("buildFileContextMenuItems", () => {
-  it("offers the policy's page alone when the policy sends files to one", () => {
-    const capabilities = {
-      revealLabel: "Reveal in Finder",
-      canOpenDefault: true,
-      editorIds: ["vscode", "file-manager"] as const,
+  it("offers the policy's page alone when the policy sends files to one", async () => {
+    state.remoteOpen = {
+      state: {
+        mode: "editor-url",
+        editor: "vscode",
+        urlTemplate: "https://app.example/ide#host={host}&path={path}&kind={kind}",
+        host: "chat.example",
+        label: "IDE",
+      },
+      isResolved: true,
     };
-    expect(
-      buildFileContextMenuItems({
-        hasAbsolutePath: true,
-        capabilities: { ...capabilities, pageLabel: "IDE" },
-        editorIcons: new Map(),
-        resolve: m,
-      }),
-    ).toEqual([{ id: "open-in-page", label: "Open in IDE", icon: "pencil" }]);
-    expect(
-      buildFileContextMenuItems({
-        hasAbsolutePath: true,
-        capabilities,
-        editorIcons: new Map(),
-        resolve: m,
-      }).map((item) => item.id),
-    ).toEqual(["open", "reveal-in-folder", "open-with"]);
+    state.openInEditor.mockClear();
+    state.openManagedEditorUrl.mockClear();
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    expect(menu.buildItems(BASE_TARGET)).toEqual([
+      { id: "open-in-page", label: "Open in IDE", icon: "pencil" },
+    ]);
+    await menu.activate("open", BASE_TARGET);
+    await menu.activate("open-in-page", BASE_TARGET);
+    await menu.activate("open-in-page", { ...BASE_TARGET, filePath: "src", isDirectory: true });
+    expect(state.openInEditor).not.toHaveBeenCalled();
+    expect(state.openManagedEditorUrl.mock.calls).toEqual([
+      [
+        "https://app.example/ide#host=chat.example&path=%2Fworkspace%2Fproject%2Fsrc%2Findex.ts&kind=file",
+      ],
+      ["https://app.example/ide#host=chat.example&path=%2Fworkspace%2Fproject%2Fsrc&kind=folder"],
+    ]);
   });
 });

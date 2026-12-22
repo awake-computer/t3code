@@ -1,5 +1,4 @@
 import { EnvironmentId, type EditorId } from "@t3tools/contracts";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -20,10 +19,21 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => vi.fn()) as never,
 }));
-vi.mock(import("../../state/environments"), async (original) => ({
-  ...(await original()),
-  useEnvironment: (() => ({ label: "maya-chen" })) as never,
-}));
+vi.mock(import("../../connection/catalog"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await original();
+  const catalogValueAtom = Atom.make({
+    isReady: true,
+    entries: new Map([[EnvironmentId.make("box"), { target: { label: "maya-chen" } }]]),
+  });
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      catalogValueAtom: catalogValueAtom as never,
+    },
+  };
+});
 vi.mock(import("../../remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenState: () => state.remote,
@@ -35,7 +45,7 @@ import { OpenInPicker } from "./OpenInPicker";
 const picker = (
   <OpenInPicker
     environmentId={EnvironmentId.make("box")}
-    keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
+    openFavoriteEditorShortcutLabel={null}
     availableEditors={["vscode"]}
     openInCwd="/home/maya/src/app"
     displayMode="panel"

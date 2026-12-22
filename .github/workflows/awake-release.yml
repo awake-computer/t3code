@@ -26,7 +26,7 @@ concurrency:
 env:
   # The upstream release `awake` is built on. A release tag must name it, and the runtime install's
   # 14-day rule counts from the day it was published.
-  AWAKE_UPSTREAM_VERSION: 0.1.13
+  AWAKE_UPSTREAM_VERSION: 0.1.17
 
 jobs:
   preflight:
@@ -111,37 +111,14 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
-      # On a failure, the formatter's own fix is printed as a diff, so it can be applied by hand.
+      # One pass of the formatter, the linter and the types. On a failure, the formatter's own fix
+      # is printed as a diff, so it can be applied by hand.
       - name: Check
         run: |
-          if ! vp check; then
+          if ! vp run check; then
             vp fmt >/dev/null 2>&1 || true
             git --no-pager diff
             exit 1
-          fi
-
-      # Runs even when the check fails, so one run reports both. A task that fails beside three
-      # others runs again alone, the passed ones from the cache, so its own output can be told
-      # apart, and a task that only ran out of the runner's memory passes there.
-      - name: Typecheck
-        if: ${{ !cancelled() }}
-        run: |
-          if ! vp run typecheck; then
-            echo "A typecheck task failed; running what failed again, one task at a time."
-            if ! vp run -r --cache --concurrency-limit 1 typecheck; then
-              vp run --last-details || true
-              # The checker can exit before all it wrote is out, which leaves its errors behind
-              # its suggestions. Run the server's again on a terminal of its own, into a file,
-              # and print what is not a suggestion.
-              bin="$(find "$PWD/node_modules/.bin" "$PWD/apps/server/node_modules/.bin" -name effect-tsgo -print -quit 2>/dev/null)"
-              out="$RUNNER_TEMP/server-typecheck.txt"
-              (cd apps/server && script -qefc "$bin tsrs --noEmit --pretty false" "$out" >/dev/null 2>&1) || echo "the server's typecheck exited $?"
-              echo "lines: $(wc -l < "$out"); suggestions: $(grep -c 'suggestion TS' "$out"); errors: $(grep -c 'error TS' "$out")"
-              grep -E 'error TS|^Found |panicked|fatal|memory' "$out" | head -200 || true
-              echo "the end of its output:"
-              tail -n 15 "$out" || true
-              exit 1
-            fi
           fi
 
   # The same package split, web shards and server shards as release.yml's test, test_web and
@@ -249,17 +226,32 @@ jobs:
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
 
-      - name: Install Chromium for server browser integration tests
-        run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
+      # Cache the pinned browser and skip apt unless shared libraries are missing.
+      - name: Resolve Playwright version
+        id: playwright_version
+        run: echo "version=$(node -p "require('./apps/server/node_modules/playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
 
-      # Quarantined here alone: storageCleanup.test.ts's "compares the checked-out branch without a
-      # full status" expects Git's older "not a git repository" for a broken gitfile, and the git
-      # on GitHub's runners prints "gitfile does not point to a valid repository" instead. It fails
-      # on upstream's own v0.1.7 there, with none of awake's commits.
+      - name: Cache Chromium
+        id: chromium_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright_version.outputs.version }}
+
+      - name: Install Chromium for server browser integration tests
+        if: steps.chromium_cache.outputs.cache-hit != 'true'
+        run: node apps/server/node_modules/playwright-core/cli.js install --only-shell chromium
+
+      - name: Install missing Chromium system dependencies
+        run: |
+          browser=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -type f -print -quit)
+          test -n "$browser"
+          if ldd "$browser" | grep '=> not found'; then
+            node apps/server/node_modules/playwright-core/cli.js install-deps chromium
+          fi
+
       - name: Test
-        run: >-
-          vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
-          -t '^(?!.*compares the checked-out branch without a full status)'
+        run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
   # The server bundle and the web client, built once and handed to both architectures, as
   # release.yml's build_bundle does. Only `t3` is built: there is no desktop app here.

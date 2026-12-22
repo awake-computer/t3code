@@ -16,9 +16,9 @@ import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-react";
+import { useMessages, msg } from "gt-react";
 import { getLocalStorageItem, setLocalStorageItem, useLocalStorage } from "./hooks/useLocalStorage";
-import { m } from "./i18n/messages";
+import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
 import { openManagedEditorUrl, useRemoteOpenState } from "./remoteOpen";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
@@ -33,11 +33,13 @@ export class PreferredEditorEnvironmentRequiredError extends Schema.TaggedError<
   },
 ) {
   override get message(): string {
-    return m(
-      msg("Cannot open {targetPath} because no environment is selected.", {
-        targetPath: this.targetPath,
-      }),
-    );
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      msg`Cannot open ${{ targetPath: this.targetPath }} because no environment is selected.`,
+    ];
   }
 }
 
@@ -50,12 +52,13 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   },
 ) {
   override get message(): string {
-    return m(
-      msg("No available editor can open {targetPath} in environment {environmentId}.", {
-        targetPath: this.targetPath,
-        environmentId: this.environmentId,
-      }),
-    );
+    return markedTextEnglish(this.i18nMessage);
+  }
+
+  get i18nMessage(): MarkedText {
+    return [
+      msg`No available editor can open ${{ targetPath: this.targetPath }} in environment ${{ environmentId: this.environmentId }}.`,
+    ];
   }
 }
 
@@ -95,6 +98,7 @@ export function useOpenInPreferredEditor(
   availableEditors: readonly EditorId[],
   projectRoot?: string,
 ) {
+  const m = useMessages();
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
@@ -103,7 +107,7 @@ export function useOpenInPreferredEditor(
 
   return async (
     targetPath: string,
-    kind: "file" | "folder" = "file",
+    options?: { readonly exactPath?: boolean; readonly kind?: "file" | "folder" },
   ): Promise<
     AtomCommandResult<
       EditorId,
@@ -126,11 +130,10 @@ export function useOpenInPreferredEditor(
     if (remote.mode === "editor-url") {
       // A terminal's file link can be a file URL, as below.
       const fileUrl = /^file:\/\//iu.test(targetPath) ? parseFileUrlHref(targetPath) : null;
+      const plainPath = options?.exactPath ? targetPath : splitFilePathPosition(targetPath).path;
       const url = managedEditorUrl(remote, {
-        absolutePath: fileUrl
-          ? safeDecodeURIComponent(fileUrl.path)
-          : splitFilePathPosition(targetPath).path,
-        isFile: kind === "file",
+        absolutePath: fileUrl ? safeDecodeURIComponent(fileUrl.path) : plainPath,
+        isFile: options?.kind !== "folder",
         host: remote.host,
       });
       if (await openManagedEditorUrl(url)) return AsyncResult.success(remote.editor);
@@ -172,7 +175,7 @@ export function useOpenInPreferredEditor(
       environmentId,
       input: {
         cwd: uri ? safeDecodeURIComponent(uri.path) : targetPath,
-        ...(uri ? { position: { line, column } } : {}),
+        ...(uri ? { position: { line, column } } : options?.exactPath ? { position: {} } : {}),
         editor,
         ...(projectRoot ? { projectRoot } : {}),
       },

@@ -17,7 +17,10 @@ import { act, fakeTimers, render } from "../../../test/render";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn((_url: string) => undefined),
-  openPreviewSession: vi.fn(async (_input: unknown) => ({ _tag: "Success", value: {} })),
+  openPreviewSession: vi.fn(async (_input: unknown) => ({
+    _tag: "Success",
+    value: { tabId: "tab-2" },
+  })),
   openUrlInPreview: vi.fn(async (_input: unknown) => ({ _tag: "Success", value: undefined })),
   grantControl: () => {},
   url: "http://localhost:5173/",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - a digest names the file; no Effect runtime runs here.
+// oxlint-disable effecttsgo/node-builtin-import -- a digest names the file; no Effect runtime runs here.
 import * as NodeCrypto from "node:crypto";
 
 /** A page whose inline script has moved to a file of its own, and that file. */

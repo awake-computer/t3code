@@ -1,8 +1,7 @@
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { awakeDocumentTitle, resolvingAppName, withAppName } from "./branding.logic";
-import { m } from "./i18n/messages";
 
 describe("awakeDocumentTitle", () => {
   const app = "Awake Chat";
@@ -35,11 +34,11 @@ describe("the app's name in T3 Code's own words", () => {
   });
 
   it("resolves the connection diagnosis's words first, then names the app", () => {
-    const resolve = resolvingAppName(m, "Awake Chat");
-    expect(resolve(msg("T3 Code on {host} did not answer", { host: "george-alonge" }))).toBe(
+    const resolve = resolvingAppName(mSource, "Awake Chat");
+    expect(resolve(msg`T3 Code on ${{ host: "george-alonge" }} did not answer`)).toBe(
       "Awake Chat on george-alonge did not answer",
     );
-    expect(resolve(msg("{host} runs an older T3 Code", { host: "george-alonge" }))).toBe(
+    expect(resolve(msg`${{ host: "george-alonge" }} runs an older T3 Code`)).toBe(
       "george-alonge runs an older Awake Chat",
     );
     expect(resolve(undefined)).toBeUndefined();

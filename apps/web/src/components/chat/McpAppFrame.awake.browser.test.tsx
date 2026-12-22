@@ -6,15 +6,21 @@ import { injectMcpAppDocumentBootstrap } from "@t3tools/shared/mcpApp";
 import "~/index.css";
 import { render } from "../../../test/render";
 
+const DOCUMENT_PROOF = "document-proof";
+
 // Served as the server serves an app: without the document bootstrap the frame gets no bridge.
-const APP_HTML = injectMcpAppDocumentBootstrap(`<script>
+const APP_HTML = injectMcpAppDocumentBootstrap(
+  `<script>
 parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
-</script>`);
+</script>`,
+  DOCUMENT_PROOF,
+);
 
 vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
   useLongLivedAssetUrl: () => ({
     _tag: "Success",
     url: `data:text/html,${encodeURIComponent(APP_HTML)}`,
+    mcpAppDocumentProof: DOCUMENT_PROOF,
     expiresAt: Date.now() + 60 * 60_000,
   }),
 }));

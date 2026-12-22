@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Vite config runs before any Effect runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Vite's config runs outside Effect.
 import * as NodeFS from "node:fs";
 
 import type { Plugin } from "vite-plus";
@@ -57,22 +57,31 @@ function awakeReplacements(): ReadonlyArray<readonly [string, string]> {
   ];
 }
 
-// The boot screen's database migration progress, which only the desktop app's preload reports.
-// Awake's build leaves it out with the title script.
-function withoutDesktopMigrationScript(html: string): string {
-  const scripts = html.match(/ {4}<script>\n[\s\S]*?\n {4}<\/script>\n/g) ?? [];
-  const [migration, ...others] = scripts.filter((script) =>
-    script.includes("window.desktopBridge?.getDatabaseMigrationProgress"),
+// The boot screen's database migration progress, which only the desktop app's preload reports: a
+// hidden panel, and the script that fills it. Awake's build leaves both out with the title script.
+function withoutDesktopMigration(html: string): string {
+  const panels = html.match(
+    / {10}<div id="boot-shell-progress" hidden>\n[\s\S]*?\n {10}<\/div>\n/g,
   );
-  if (migration === undefined || others.length > 0) {
-    throw new Error("brand-html: index.html should hold one migration progress script.");
+  const scripts = html
+    .match(/ {4}<script>\n[\s\S]*?\n {4}<\/script>\n/g)
+    ?.filter((script) => script.includes("window.desktopBridge?.getDatabaseMigrationProgress"));
+  let rest = html;
+  for (const [name, parts] of [
+    ["panel", panels],
+    ["script", scripts],
+  ] as const) {
+    if (parts?.length !== 1) {
+      throw new Error(`brand-html: index.html should hold one migration progress ${name}.`);
+    }
+    rest = rest.replace(parts[0]!, () => "");
   }
-  return html.replace(migration, () => "");
+  return rest;
 }
 
 /** Awake's name, mark and grounds on the page shown before the app mounts. */
 export function brandIndexHtml(html: string): string {
-  let branded = withoutDesktopMigrationScript(html);
+  let branded = withoutDesktopMigration(html);
   for (const [from, to] of awakeReplacements()) {
     // Exactly once each, so a changed index.html fails the build rather than ship half branded.
     if (branded.split(from).length !== 2) {
@@ -88,10 +97,18 @@ export function brandIndexHtml(html: string): string {
   return branded;
 }
 
+/**
+ * Brands a page the build emits. The EPUB preview is a page of its own that shows no name or mark,
+ * so it stays as it is; any page this does not know fails the build, like a changed index.html.
+ */
+export function brandPage(html: string, path: string): string {
+  return path === "/epub-preview.html" ? html : brandIndexHtml(html);
+}
+
 export function brandHtmlPlugin(brand: AppBrand | undefined): Plugin | undefined {
   if (brand === undefined) return undefined;
   return {
     name: "t3code:brand-html",
-    transformIndexHtml: { order: "pre", handler: brandIndexHtml },
+    transformIndexHtml: { order: "pre", handler: (html, { path }) => brandPage(html, path) },
   };
 }

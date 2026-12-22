@@ -96,6 +96,7 @@ vi.mock(import("~/hooks/useRightPanelSurfaceClose"), async (original) => ({
   ...(await original()),
   useRightPanelSurfaceClose: () => ({
     closeSurface: () => {},
+    closeSelectedSurfaces: () => {},
     closeOtherSurfaces: () => {},
     closeSurfacesToRight: () => {},
     closeAllSurfaces: () => {},

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalFetch:off preferSchemaOverJson:off - a CI check of an unpacked archive, outside any Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-fetch -- a CI check of an unpacked archive, outside any Effect.
 /**
  * Fails unless every package in an unpacked CLI archive's node_modules was published on npm at or
  * before --published-before: Awake's 14-day rule for the runtime install, checked on what shipped.

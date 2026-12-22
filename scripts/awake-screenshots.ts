@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalFetch:off globalTimers:off preferSchemaOverJson:off - a CI script around a built server and a browser, outside any Effect.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-fetch, effecttsgo/global-timers -- a CI script around a built server and a browser, outside any Effect.
 // Seeds T3 Code with its own provider fixtures, sets Awake's theme as a box does, and captures
 // Awake Chat's main views in Paper and Soft dark at three widths. Every capture is attempted, and
 // the run fails if any of them never showed what it waits for.
