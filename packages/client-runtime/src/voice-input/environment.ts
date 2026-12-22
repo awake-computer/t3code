@@ -146,10 +146,11 @@ export const setCloudSpeechKey = (
 
 /**
  * Starts signing in with OpenRouter on the environment, which creates and saves its key. OpenRouter
- * returns to the environment when it can reach it (https, or this machine); otherwise it shows a
- * code to finish with `finishOpenRouterSignIn`, and `pasteCode` is set.
+ * returns to the environment when it can reach it (https, or this machine); otherwise, or when
+ * `returns` is false, it shows a code to finish with `finishOpenRouterSignIn`, and `pasteCode` is
+ * set.
  */
-export const startOpenRouterSignIn = (prepared: PreparedConnection) => {
+export const startOpenRouterSignIn = (prepared: PreparedConnection, returns = true) => {
   let callbackUrl: string | null = null;
   return request({
     group: "voice",
@@ -158,7 +159,7 @@ export const startOpenRouterSignIn = (prepared: PreparedConnection) => {
     path: (urls) => {
       const callback = new URL(urls.openRouterCallback());
       callbackUrl =
-        callback.protocol === "https:" || callback.hostname === "localhost"
+        returns && (callback.protocol === "https:" || callback.hostname === "localhost")
           ? callback.toString()
           : null;
       return urls.startOpenRouterSignIn();

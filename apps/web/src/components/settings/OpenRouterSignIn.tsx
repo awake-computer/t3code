@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react";
 import { useEffect, useId, useState } from "react";
+import { IS_AWAKE_BRAND } from "../../branding";
 import { ensureLocalApi } from "../../localApi";
 import { runEnvironmentSpeech } from "../../speech/runEnvironmentSpeech";
 import { OpenRouterIcon } from "../Icons";
@@ -42,7 +43,9 @@ export function OpenRouterSignIn({
     setError("");
     setPhase({ kind: "starting" });
     try {
-      const signIn = await runEnvironmentSpeech(startOpenRouterSignIn(prepared));
+      // Awake's gateway lets no other site send a browser back into a box, so OpenRouter shows a
+      // code to paste instead.
+      const signIn = await runEnvironmentSpeech(startOpenRouterSignIn(prepared, !IS_AWAKE_BRAND));
       await ensureLocalApi().shell.openExternal(signIn.authorizationUrl);
       setPhase({ kind: signIn.pasteCode ? "code" : "waiting", state: signIn.state });
     } catch {
