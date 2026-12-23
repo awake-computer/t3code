@@ -1,6 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CodexSettings } from "@t3tools/contracts";
+import {
+  CodexSettings,
+  type ManagedProviderRuntimeModes,
+  type RuntimeMode,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -395,4 +399,68 @@ it("offers only the modes whose sandbox Codex's managed requirements allow", () 
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: null }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes({ requirements: {} }), undefined);
   assert.strictEqual(codexSupportedRuntimeModes(undefined), undefined);
+});
+
+it("judges a mode by the sandbox the policy names for it, not by T3 Code's own", () => {
+  // Awake's requirements.toml: a box is the boundary, so Codex's own sandbox is left out.
+  const requirements = { allowedSandboxModes: ["read-only", "danger-full-access"] } as const;
+  const modes = (
+    codex: ManagedProviderRuntimeModes["codex"],
+    maxRuntimeMode?: RuntimeMode,
+    allowed: ReadonlyArray<
+      "read-only" | "workspace-write" | "danger-full-access"
+    > = requirements.allowedSandboxModes,
+  ) =>
+    codexSupportedRuntimeModes(
+      { requirements: { allowedSandboxModes: [...allowed] } },
+      {
+        organization: "Example Corp",
+        lockedSettings: [],
+        limits: {
+          ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          ...(codex === undefined ? {} : { providers: { runtimeModes: { codex } } }),
+        },
+      },
+    );
+
+  // `config` sends no sandbox, so there is none for the requirements to refuse.
+  assert.deepStrictEqual(
+    modes({
+      "approval-required": { approvalPolicy: "untrusted", sandbox: "config" },
+      "auto-accept-edits": { approvalPolicy: "on-request", sandbox: "config" },
+      auto: { approvalPolicy: "on-request", sandbox: "config" },
+      "full-access": { approvalPolicy: "never", sandbox: "danger-full-access" },
+    }),
+    ["approval-required", "auto-accept-edits", "auto", "full-access"],
+  );
+  // A sandbox the policy names is judged in place of T3 Code's own, whichever way that goes.
+  assert.deepStrictEqual(
+    modes({
+      "approval-required": { sandbox: "workspace-write" },
+      auto: { sandbox: "danger-full-access" },
+    }),
+    ["auto", "full-access"],
+  );
+  // A mode the policy gives no sandbox keeps T3 Code's own.
+  assert.deepStrictEqual(modes({ auto: { approvalPolicy: "on-request" } }), [
+    "approval-required",
+    "full-access",
+  ]);
+  assert.deepStrictEqual(modes(undefined), ["approval-required", "full-access"]);
+
+  // Modes above the ceiling stay listed: the ceiling refuses them, and says who set it.
+  const supervised = { "approval-required": { sandbox: "config" } } as const;
+  assert.deepStrictEqual(modes(supervised, "approval-required"), [
+    "approval-required",
+    "auto-accept-edits",
+    "auto",
+    "full-access",
+  ]);
+  assert.deepStrictEqual(modes(supervised, "auto-accept-edits"), [
+    "approval-required",
+    "auto",
+    "full-access",
+  ]);
+  // With none left at or below the ceiling, every mode stays offered, as when none is allowed.
+  assert.strictEqual(modes(undefined, "approval-required", ["danger-full-access"]), undefined);
 });

@@ -5,7 +5,13 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type ManagedPolicySummaryLimits,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -922,6 +928,76 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* Deferred.succeed(watchRegistered, undefined);
       yield* TestClock.adjust("250 millis");
       expect(yield* Queue.take(probes)).toBe(true);
+    }),
+  );
+
+  it.effect.skipIf(windowsHost)("offers each mode by the sandbox the policy names for it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-policy-modes-" });
+      const binaryPath = path.join(codexHome, "stand-in-codex");
+      const answers = {
+        initialize: {
+          codexHome,
+          platformFamily: "unix",
+          platformOs: "linux",
+          userAgent: "codex/test",
+        },
+        "account/read": { account: null, requiresOpenaiAuth: false },
+        "model/list": { data: [] },
+        "skills/list": { data: [] },
+        "configRequirements/read": {
+          requirements: { allowedSandboxModes: ["read-only", "danger-full-access"] },
+        },
+      };
+      yield* fs.writeFileString(
+        binaryPath,
+        `#!${process.execPath}
+const answers = ${JSON.stringify(answers)};
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const { id, method } = JSON.parse(line);
+  if (id !== undefined) console.log(JSON.stringify({ id, result: answers[method] ?? {} }));
+});
+`,
+      );
+      yield* fs.chmod(binaryPath, 0o755);
+      const modesUnder = Effect.fnUntraced(function* (
+        instanceId: string,
+        limits: ManagedPolicySummaryLimits,
+      ) {
+        const instance = yield* CodexDriver.create({
+          instanceId: ProviderInstanceId.make(instanceId),
+          displayName: "Codex under a policy",
+          enabled: true,
+          environment: [],
+          config: { ...CodexDriver.defaultConfig(), binaryPath, homePath: codexHome },
+        }).pipe(
+          Effect.provideService(CodexHomeParentWatcher, silentParentWatcher),
+          Effect.provideService(FileSystem.FileSystem, { ...fs, watch: () => Stream.never }),
+          Effect.provide(
+            ServerSettings.layerTest(
+              {},
+              { organization: "Example Corp", lockedSettings: [], limits },
+            ),
+          ),
+        );
+        return (yield* instance.snapshot.refresh).supportedRuntimeModes;
+      });
+
+      expect(
+        yield* modesUnder("codex-policy-modes", {
+          providers: {
+            runtimeModes: {
+              codex: { "auto-accept-edits": { sandbox: "config" }, auto: { sandbox: "config" } },
+            },
+          },
+        }),
+      ).toEqual(["approval-required", "auto-accept-edits", "auto", "full-access"]);
+      expect(yield* modesUnder("codex-no-policy-modes", {})).toEqual([
+        "approval-required",
+        "full-access",
+      ]);
     }),
   );
 

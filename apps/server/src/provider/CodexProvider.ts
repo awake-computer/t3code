@@ -24,6 +24,7 @@ import * as CodexErrors from "effect-codex-app-server/errors";
 import type {
   CodexSettings,
   CustomModelSetting,
+  ManagedPolicySummary,
   ServerProvider,
   ServerProviderState,
   ModelCapabilities,
@@ -32,6 +33,7 @@ import type {
   ServerProviderSkill,
 } from "@t3tools/contracts";
 import {
+  isRuntimeModeAbove,
   PREFERRED_DEFAULT_CODEX_MODELS,
   RuntimeMode,
   ServerSettingsError,
@@ -180,16 +182,29 @@ const CODEX_RUNTIME_MODE_SANDBOX_MODES = {
   "full-access": "danger-full-access",
 } as const satisfies Record<RuntimeMode, CodexSchema.V2ConfigRequirementsReadResponse__SandboxMode>;
 
-/** The modes whose sandbox Codex's managed requirements (requirements.toml or MDM) allow. */
+/**
+ * The modes whose sandbox Codex's managed requirements (requirements.toml or MDM) allow. A sandbox
+ * the policy names for a mode is judged in place of T3 Code's own, since the mode's turns run in it;
+ * `config` sends none, so nothing refuses it. Modes above the policy's ceiling stay listed: the
+ * ceiling refuses them, and says who set it.
+ */
 export function codexSupportedRuntimeModes(
   response: CodexSchema.V2ConfigRequirementsReadResponse | undefined,
+  managedPolicy?: ManagedPolicySummary,
 ): ReadonlyArray<RuntimeMode> | undefined {
   const allowed = response?.requirements?.allowedSandboxModes;
   if (!allowed) return undefined;
-  const modes = RuntimeMode.literals.filter((mode) =>
-    allowed.includes(CODEX_RUNTIME_MODE_SANDBOX_MODES[mode]),
-  );
-  return modes.length === 0 ? undefined : modes;
+  const limits = managedPolicy?.limits;
+  const isAllowed = (mode: RuntimeMode) => {
+    const sandbox =
+      limits?.providers?.runtimeModes?.codex?.[mode]?.sandbox ??
+      CODEX_RUNTIME_MODE_SANDBOX_MODES[mode];
+    return sandbox === "config" || allowed.includes(sandbox);
+  };
+  const isAbove = (mode: RuntimeMode) => isRuntimeModeAbove(mode, limits?.maxRuntimeMode);
+  return RuntimeMode.literals.some((mode) => isAllowed(mode) && !isAbove(mode))
+    ? RuntimeMode.literals.filter((mode) => isAllowed(mode) || isAbove(mode))
+    : undefined;
 }
 
 const REASONING_EFFORT_LABELS: Readonly<Record<string, string>> = {
@@ -767,6 +782,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
   readonly cwd: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly skipNativeUsage?: boolean;
+  readonly managedPolicy?: ManagedPolicySummary | undefined;
   readonly startupWorkScope: Scope.Scope;
 }) {
   const spawnedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
@@ -869,7 +885,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
       accountResponse.account?.type === "apiKey" &&
       (config === undefined || cyberAccess?.features?.api_key_cyber_access_programs === false),
     skills: skillsResponse ? parseCodexSkillsListResponse(skillsResponse, input.cwd) : [],
-    supportedRuntimeModes: codexSupportedRuntimeModes(requirements),
+    supportedRuntimeModes: codexSupportedRuntimeModes(requirements, input.managedPolicy),
   } satisfies CodexAppServerProviderSnapshot;
 });
 
@@ -1228,6 +1244,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     readonly cwd: string;
     readonly environment?: NodeJS.ProcessEnv;
     readonly skipNativeUsage?: boolean;
+    readonly managedPolicy?: ManagedPolicySummary | undefined;
     readonly startupWorkScope: Scope.Scope;
   }) => Effect.Effect<
     CodexAppServerProviderSnapshot,
@@ -1236,6 +1253,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
   managedAuth?: ServerProvider["auth"],
+  managedPolicy?: ManagedPolicySummary,
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1275,6 +1293,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     cwd: process.cwd(),
     environment: resolvedEnvironment,
     ...(managedAuth ? { skipNativeUsage: true } : {}),
+    managedPolicy,
     // The provider's scope, not the probe's: it outlives this check and closes on shutdown.
     startupWorkScope: yield* Scope.Scope,
   }).pipe(

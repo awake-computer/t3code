@@ -136,7 +136,7 @@ When `maxRuntimeMode` is set, users cannot modify provider launch settings (`bin
 }
 ```
 
-Codex refuses a turn whose approval policy or sandbox its own managed configuration does not allow, so allow the same values there.
+Codex refuses a turn whose approval policy or sandbox its own managed configuration does not allow, so allow the same values there. T3 Code offers a mode only where Codex's `requirements.toml` or device management allows its sandbox: the one set here, or T3 Code's own where this sets none. A mode set to `config` is always offered, since it sends no sandbox.
 
 ### Updates
 
