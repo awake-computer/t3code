@@ -1,0 +1,119 @@
+name: Awake Mobile build
+
+# Awake Mobile, the Awake build of T3 Code's phone app (FDD-0074 §6.9), built on EAS's own builders
+# in Expo's project gad-systems/awake. Nothing builds on this runner: it installs the workspace so
+# `eas build` can read app.config.ts, then queues the build and links it in the run's summary.
+#
+# A tag `awake-mobile-preview-<n>` queues the awake-preview profile, an internal build for the team's
+# own devices. A tag `awake-mobile-v<version>-<n>` queues awake-production, the store build. Once
+# this file is on the default branch, a manual run picks the profile and the platform.
+#
+# The Expo token is the environment secret AWAKE_EXPO_TOKEN in `awake-eas`, which only Awake's
+# branches and these tags may use. It enters the job after the install has run the dependencies'
+# scripts, for `eas build` alone.
+#
+# Not yet: submitting to TestFlight and Google Play waits on the App Store Connect app, the Apple
+# team and the Play listing (FDD-0074 §13, slice c).
+
+on:
+  push:
+    tags: ["awake-mobile-preview-*", "awake-mobile-v*"]
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: eas.json build profile
+        type: choice
+        options: [awake-preview, awake-production]
+        default: awake-preview
+      platform:
+        description: Platform to build
+        type: choice
+        options: [android, ios, all]
+        default: android
+
+permissions:
+  contents: read
+
+concurrency:
+  group: awake-mobile-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Queue the EAS build
+    if: github.repository == 'awake-computer/t3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: awake-eas
+    steps:
+      - id: plan
+        name: Resolve the profile and platform
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+          INPUT_PLATFORM: ${{ inputs.platform }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == "workflow_dispatch" ]]; then
+            profile="$INPUT_PROFILE"
+            platform="$INPUT_PLATFORM"
+          elif [[ "$REF_NAME" =~ ^awake-mobile-preview-[1-9][0-9]*$ ]]; then
+            profile=awake-preview
+            platform=android
+          elif [[ "$REF_NAME" =~ ^awake-mobile-v[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$ ]]; then
+            profile=awake-production
+            platform=all
+          else
+            echo "A build tag is awake-mobile-preview-<n> or awake-mobile-v<version>-<n>, not $REF_NAME." >&2
+            exit 1
+          fi
+          echo "profile=$profile" >> "$GITHUB_OUTPUT"
+          echo "platform=$platform" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      # The steps below run dependency scripts; they get no token.
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+
+      - name: Check the Awake build's config
+        working-directory: apps/mobile
+        run: vp test run app.config.awake.test.ts
+
+      - name: Setup EAS
+        uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8.2.1
+        with:
+          eas-version: latest
+          eas-cache: false
+          token: ${{ secrets.AWAKE_EXPO_TOKEN }}
+          # npm, not pnpm, as in eas-local-build: pnpm 11 refuses the CLI's ignored build script.
+          packager: npm
+
+      - name: Queue the build
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.AWAKE_EXPO_TOKEN }}
+          T3CODE_DISTRIBUTION: awake
+          AWAKE_APPLE_TEAM_ID: ${{ vars.AWAKE_APPLE_TEAM_ID }}
+          PROFILE: ${{ steps.plan.outputs.profile }}
+          PLATFORM: ${{ steps.plan.outputs.platform }}
+        run: |
+          set -euo pipefail
+          eas build --platform "$PLATFORM" --profile "$PROFILE" --non-interactive --no-wait --json > "$RUNNER_TEMP/builds.json"
+          {
+            echo "### Awake Mobile: \`$PROFILE\`"
+            jq -r '.[] | "- \(.platform): [\(.id)](https://expo.dev/accounts/gad-systems/projects/awake/builds/\(.id))"' "$RUNNER_TEMP/builds.json"
+          } >> "$GITHUB_STEP_SUMMARY"
