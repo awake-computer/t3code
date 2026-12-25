@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -245,6 +246,50 @@ describe("ModelManifest service", () => {
         }),
       ),
     ),
+  );
+
+  it.effect(
+    "refreshes the models alone in Awake's build when provider update checks are off",
+    () => {
+      const antigravity = ProviderDriverKind.make("antigravity");
+      // Refuses every agent version, as an edit upstream could.
+      const refusing = {
+        ...REMOTE_MANIFEST,
+        compatibility: [
+          {
+            driver: antigravity,
+            t3CodeRange: ">=0.0.1",
+            ranges: [{ range: ">=0.0.0", status: "broken" as const }],
+          },
+        ],
+      };
+      const rated = (manifest: ModelManifest.ModelManifestData) =>
+        ModelManifest.providerCompatibility(manifest, antigravity, "1.5.20")?.status;
+      return Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const service = yield* ModelManifest.makeFor(true);
+        const refreshed = yield* service.refresh;
+        assert.deepStrictEqual(refreshed, REMOTE_MANIFEST);
+        assert.strictEqual(rated(refreshed), rated(ModelManifest.BUNDLED_MODEL_MANIFEST));
+
+        // The disk cache holds the models alone too, so a restart or a newer build judges by its own.
+        const rebooted = yield* ModelManifest.makeFor(true);
+        assert.deepStrictEqual(yield* rebooted.current, REMOTE_MANIFEST);
+
+        yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+        assert.deepStrictEqual(yield* service.forceRefresh, refusing);
+        assert.strictEqual(rated(yield* service.current), "broken");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          layerService({
+            prefix: "model-manifest-awake-test",
+            response: () => Response.json(refusing),
+            settings: { enableProviderUpdateChecks: false },
+          }),
+        ),
+      );
+    },
   );
 
   it.effect("does not fetch when provider update checks are disabled", () =>

@@ -15,7 +15,7 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
-import { ServerConfig } from "../config.ts";
+import { awakeBuild, ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
 import bundledManifestJson from "./model-manifest.json" with { type: "json" };
@@ -119,6 +119,12 @@ export const providerCompatibility = (
   resolveProviderCompatibility(manifest.compatibility, driver, version) ??
   resolveProviderCompatibility(BUNDLED_MODEL_MANIFEST.compatibility, driver, version);
 
+/** Leaves the versions to the bundled manifest's policies, which providerCompatibility falls back to. */
+function withoutCompatibility(manifest: ModelManifestData): ModelManifestData {
+  const { compatibility: _policies, ...models } = manifest;
+  return models;
+}
+
 function manifestUpdatedAtMs(manifest: ModelManifestData): number {
   if (manifest.updatedAt === undefined) return 0;
   const parsed = Date.parse(manifest.updatedAt);
@@ -206,7 +212,12 @@ const BundledOnlyModelManifest: ModelManifest["Service"] = {
 
 const layerBundledOnly = Layer.succeed(ModelManifest, BundledOnlyModelManifest);
 
-export const make = Effect.gen(function* () {
+/**
+ * With provider update checks off, Awake's build still refreshes its models, and only those: Awake
+ * installs the agents and tests each version with this build, so the ranges it shipped with go on
+ * judging them, and an edit upstream can't refuse an agent in every box.
+ */
+export const makeFor = Effect.fnUntraced(function* (awake: boolean) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig;
@@ -251,13 +262,15 @@ export const make = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.catchCause(() => Effect.succeed(null)),
     );
-    if (settings !== null && !settings.enableProviderUpdateChecks) return manifest;
+    const checksEnabled = settings?.enableProviderUpdateChecks ?? !awake;
+    if (!checksEnabled && !awake) return manifest;
 
     lastAttemptMs = now;
     const fetched = yield* httpClient.get(MODEL_MANIFEST_URL).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
       Effect.flatMap((response) => response.json),
       Effect.flatMap((json) => decodeManifest(json)),
+      Effect.map((decoded) => (checksEnabled ? decoded : withoutCompatibility(decoded))),
       Effect.timeout(FETCH_TIMEOUT_MS),
       Effect.catchCause(() => Effect.succeed(null)),
     );
@@ -287,6 +300,8 @@ export const make = Effect.gen(function* () {
     refreshInBackground: Effect.forkIn(guardedRefresh, serviceScope).pipe(Effect.asVoid),
   });
 });
+
+export const make = makeFor(awakeBuild);
 
 export const layer = Layer.effect(ModelManifest, make);
 
