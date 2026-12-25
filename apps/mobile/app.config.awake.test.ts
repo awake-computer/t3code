@@ -63,6 +63,7 @@ it("builds Awake Mobile with T3CODE_DISTRIBUTION=awake", async () => {
     android: { package: "computer.awake.mobile" },
     extra: {
       distribution: "awake",
+      awake: { consoleOrigin: "https://app.awake.computer" },
       eas: { projectId: AWAKE_EAS_PROJECT_ID },
       relay: { url: null },
       clerk: { publishableKey: null, jwtTemplate: null },

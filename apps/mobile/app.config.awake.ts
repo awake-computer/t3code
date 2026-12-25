@@ -148,6 +148,7 @@ export function withAwakeDistribution(config: ExpoConfig, env: Env): ExpoConfig 
     extra: {
       ...withoutT3Services(config.extra ?? {}),
       distribution: AWAKE_DISTRIBUTION,
+      awake: { consoleOrigin: `https://${AWAKE_CONSOLE_HOST}` },
       eas: { projectId: AWAKE_EAS_PROJECT_ID, observe: { endpointUrl: "https://observe.invalid" } },
     },
   };

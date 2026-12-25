@@ -84,6 +84,7 @@ import {
 } from "./features/threads/ThreadRouteScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
+import { AwakeSignInRouteScreen } from "./features/awake/AwakeSignInRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
 import { AddProjectDestinationRoute } from "./features/projects/AddProjectDestinationRoute";
@@ -892,6 +893,13 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: SettingsLegalRouteScreen,
       linking: "settings/legal",
       options: modalRoute({ header: "solid" }),
+    }),
+    AwakeSignIn: createNativeStackScreen({
+      screen: AwakeSignInRouteScreen,
+      options: {
+        ...immersiveRoute({ spansRail: true }),
+        animation: "none",
+      },
     }),
     Welcome: createNativeStackScreen({
       screen: WelcomeRouteScreen,

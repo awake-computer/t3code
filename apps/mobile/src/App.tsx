@@ -63,6 +63,8 @@ import { useControlTheme } from "./components/ui/useControlTheme";
 import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
 import { consumeInitialAppURL, restoreDraftLinkState, shouldHandleAppLink } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
+import { awakeConfig } from "./features/awake/appConfig";
+import { installAwakeSession, useAwakeLaunch } from "./features/awake/launch";
 import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
@@ -257,6 +259,7 @@ const appServiceDisposers = [
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
+  ...(awakeConfig === null ? [] : [installAwakeSession()]),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   for (const dispose of appServiceDisposers) dispose();
@@ -301,6 +304,11 @@ function ConnectLaunch() {
   }, [colorScheme, pending, empty, isSignedIn]);
 
   return <SplashScreenCoordinator welcomePending={pending} />;
+}
+
+/** Awake's build: its own sign-in in place of T3 Connect's Welcome. */
+function AwakeLaunch() {
+  return <SplashScreenCoordinator welcomePending={useAwakeLaunch()} />;
 }
 
 function SplashScreenCoordinator({
@@ -387,7 +395,13 @@ function AppContent() {
 
   return (
     <>
-      {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
+      {awakeConfig !== null ? (
+        <AwakeLaunch />
+      ) : hasCloudPublicConfig() ? (
+        <ConnectLaunch />
+      ) : (
+        <SplashScreenCoordinator />
+      )}
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />

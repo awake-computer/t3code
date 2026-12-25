@@ -18,6 +18,8 @@ import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
+import { awakeConfig } from "../features/awake/appConfig";
+import * as AwakeConnection from "../features/awake/layer";
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
@@ -170,15 +172,24 @@ const layerCapabilities = Layer.effectContext(
   }),
 );
 
-const layerPlatformConnectionSource = Layer.succeed(
-  PlatformConnectionSource.PlatformConnectionSource,
-  PlatformConnectionSource.PlatformConnectionSource.of({
-    registrations: Stream.empty,
-  }),
-);
-
 const layerProvidedConnectionStorage = ConnectionStorage.layer.pipe(Layer.provide(Runtime.layer));
 const layerProvidedCapabilities = layerCapabilities.pipe(Layer.provide(Runtime.layer));
+
+// Awake's build lists the member's boxes (FDD-0074 §6.4). Its box sessions stay in the context
+// with the source, where the resolver and the authorization service look for them.
+const layerPlatformConnectionSource: Layer.Layer<
+  PlatformConnectionSource.PlatformConnectionSource,
+  Layer.Error<typeof Runtime.layer>
+> = awakeConfig === null
+  ? Layer.succeed(
+      PlatformConnectionSource.PlatformConnectionSource,
+      PlatformConnectionSource.PlatformConnectionSource.of({
+        registrations: Stream.empty,
+      }),
+    )
+  : AwakeConnection.layer(awakeConfig).pipe(
+      Layer.provide(Layer.merge(Runtime.layer, layerProvidedCapabilities)),
+    );
 
 type ConnectionPlatformLayerSource =
   | typeof layerProvidedConnectionStorage
