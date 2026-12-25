@@ -1,6 +1,6 @@
 import { PROVIDER_DISPLAY_NAMES, type ServerProvider } from "@t3tools/contracts";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
-import { mSource, msg, select, part } from "gt-i18n";
+import { mSource, msg, plural, select, part } from "gt-i18n";
 import { formatConjunctionList } from "./listFormat.ts";
 import type { M } from "gt-i18n";
 
@@ -62,11 +62,25 @@ export function providerUpdateChannelLags(
   );
 }
 
+/** True when the provider's settings have an update for the user to run. */
+export function providerSettingsOfferUpdate(
+  provider: Pick<ServerProvider, "versionAdvisory">,
+): boolean {
+  const advisory = provider.versionAdvisory;
+  return advisory?.canUpdate === true && advisory.status === "behind_latest";
+}
+
+/**
+ * `awake` is Awake's build, in a box: Awake installs the agents there and brings their newer
+ * versions, so a copy that can't update itself is nothing for the user to update. One they put
+ * there themselves, as with npm, still is.
+ */
 export function formatProviderUpdateRequiredNotice(
   provider: UpdateRequiredProvider,
   searchQuery = "",
   resolve: M = mSource,
   locale = "en",
+  awake = false,
 ): string | null {
   const models = matchingUpdateRequiredModels(provider, searchQuery);
   if (models.length === 0) return null;
@@ -81,6 +95,17 @@ export function formatProviderUpdateRequiredNotice(
     locale,
     resolve,
   );
+  if (awake && provider.versionAdvisory?.canUpdate !== true) {
+    return resolve(
+      msg`${plural(
+        { count: models.length },
+        {
+          one: part`${{ names }} needs ${{ providerName }} ${{ version }} or newer. It appears here once Awake updates ${{ providerName }} in your box.`,
+          other: part`${{ names }} need ${{ providerName }} ${{ version }} or newer. They appear here once Awake updates ${{ providerName }} in your box.`,
+        },
+      )}`,
+    );
+  }
   const runtime = provider.driver === "codex" ? "codex" : "other";
   const latestVersion = channelLatestVersionBelow(provider, minVersion);
   if (

@@ -12,6 +12,7 @@ import { resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatProviderUpdateRequiredNotice,
+  providerSettingsOfferUpdate,
   providerUpdateChannelLags,
 } from "@t3tools/client-runtime/providerUpdateRequiredModels";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
@@ -48,6 +49,7 @@ import {
   ComboboxListVirtualized,
 } from "../ui/combobox";
 import { ModelEsque } from "./providerIconUtils";
+import { IS_AWAKE_BRAND } from "../../branding";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { registerModelPickerContent } from "../../modelPickerVisibility";
@@ -835,14 +837,22 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       ? matchesLockedProvider(entry)
       : entry.instanceId === selectedEntry?.instanceId;
     const notice = shown
-      ? formatProviderUpdateRequiredNotice(entry.snapshot, searchQuery, messages, locale)
+      ? formatProviderUpdateRequiredNotice(
+          entry.snapshot,
+          searchQuery,
+          messages,
+          locale,
+          IS_AWAKE_BRAND,
+        )
       : null;
     return notice
       ? [
           {
             instanceId: entry.instanceId,
             notice,
-            canUpdateInSettings: !providerUpdateChannelLags(entry.snapshot, searchQuery),
+            canUpdateInSettings:
+              !providerUpdateChannelLags(entry.snapshot, searchQuery) &&
+              (!IS_AWAKE_BRAND || providerSettingsOfferUpdate(entry.snapshot)),
           },
         ]
       : [];

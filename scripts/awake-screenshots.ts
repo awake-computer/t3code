@@ -365,6 +365,27 @@ else if (command === "status") {
 }
 `;
 
+// Some of the models Codex 0.174.0 lists, the thread's among them.
+const CODEX_MODELS = [
+  ["gpt-6.2-sol", "GPT-6.2-Sol"],
+  ["gpt-6.1-terra", "GPT-6.1 Terra"],
+  ["gpt-6-luna", "GPT-6-Luna"],
+  ["gpt-6.2-astra", "GPT-6.2-Astra"],
+  ["gpt-6-astra", "GPT-6-Astra"],
+].map(([model, displayName], index) => ({
+  id: model,
+  model,
+  displayName,
+  description: "",
+  hidden: false,
+  isDefault: index === 0,
+  supportedReasoningEfforts: ["low", "medium", "high", "xhigh"].map((reasoningEffort) => ({
+    reasoningEffort,
+    description: "",
+  })),
+  defaultReasoningEffort: "medium",
+}));
+
 // T3 Code's own test fixtures stand in for the agents: Codex answers one turn, and Claude Code
 // reports no sign-in.
 function writeProviderSettings() {
@@ -381,8 +402,19 @@ function writeProviderSettings() {
     if (!peer.includes(now)) throw new Error(`The Codex peer's ${what} moved.`);
     peer = peer.replace(now, then);
   };
-  // The peer calls itself Codex 0.0.0, which T3 Code refuses to run; Awake pins Codex 0.160.0.
-  inPeer("version", "t3-collab-mock/0.0.0", "t3-collab-mock/0.160.0");
+  // The peer calls itself Codex 0.0.0, which T3 Code refuses to run. 0.174.0 runs, and is older
+  // than GPT-6.3 Astra needs, so the model picker says when that one comes.
+  inPeer("version", "t3-collab-mock/0.0.0", "t3-collab-mock/0.174.0");
+  // It lists no models, which leaves the thread's own unavailable.
+  inPeer(
+    "models",
+    '  if (method === "skills/list" || method === "model/list") {',
+    `  if (method === "model/list") {
+    write({ id, result: { data: ${JSON.stringify(CODEX_MODELS)} } });
+    return;
+  }
+  if (method === "skills/list") {`,
+  );
   // It's always signed in, and answers no sign-in.
   inPeer(
     "account",
@@ -544,6 +576,16 @@ function views(input: {
         const frame = page.frames().find((each) => each.url().startsWith(origin));
         if (frame === undefined) throw new Error("The console shows no Chat.");
         await expectHeaderGround(frame, true);
+      },
+    },
+    {
+      // A model the box's Codex is too old to run, which comes with Awake's next Codex.
+      name: "model-picker",
+      open: async (page) => {
+        await openThread(page);
+        await page.locator("[data-chat-provider-model-picker]").first().click();
+        await page.getByText("once Awake updates Codex in your box").waitFor({ timeout: 30_000 });
+        await page.mouse.move(1, 1);
       },
     },
     {
@@ -1039,9 +1081,10 @@ try {
   NodeFS.writeFileSync(NodePath.join(out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 }
 
-// Eighteen views at every width: the framed thread, the Browser panel's, the browser alone's, the
-// dropped box's three and a sign-in's six among them, the agent that isn't on in the box one of them.
-const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 18);
+// Nineteen views at every width: the framed thread, the model picker's, the Browser panel's, the
+// browser alone's, the dropped box's three and a sign-in's six among them, the agent that isn't on in
+// the box one of them.
+const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 19);
 console.log(`[awake-screenshots] ${String(captured.length)} of ${String(expected)} captured.`);
 if (failures.length > 0 || captured.length !== expected) {
   const log = NodeFS.readFileSync(NodePath.join(out, "server.log"), "utf8").split("\n");
