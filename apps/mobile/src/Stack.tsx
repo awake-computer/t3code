@@ -84,6 +84,8 @@ import {
 } from "./features/threads/ThreadRouteScreen";
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
+import { awakeConfig } from "./features/awake/appConfig";
+import { AwakeBoxesRouteScreen } from "./features/awake/AwakeBoxesRouteScreen";
 import { AwakeSignInRouteScreen } from "./features/awake/AwakeSignInRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
@@ -331,7 +333,7 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsEnvironmentNew: createNativeStackScreen({
-    screen: ConnectionsNewRouteScreen,
+    screen: awakeConfig === null ? ConnectionsNewRouteScreen : AwakeBoxesRouteScreen,
     linking: "settings/environment-new",
     options: settingsPage(),
   }),
@@ -923,7 +925,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       options: sheetRoute({ detent: 0.55, maxDetent: 0.7, android: "card" }),
     }),
     ConnectionsNew: createNativeStackScreen({
-      screen: ConnectionsNewRouteScreen,
+      screen: awakeConfig === null ? ConnectionsNewRouteScreen : AwakeBoxesRouteScreen,
       linking: "connections/new",
       options: ({ route }) =>
         route.params?.mode === "direct"
