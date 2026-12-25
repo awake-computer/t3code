@@ -57,6 +57,22 @@ describe("NativeWebSocket", () => {
     expect(native.sendBinary).toHaveBeenCalledWith(id, bytes);
   });
 
+  it("sends handshake headers only for a socket that has them", () => {
+    const { native, sockets } = setup();
+    const opened = [
+      new NativeWebSocket.Connection(sockets, "wss://host/ws", {
+        protocols: ["t3"],
+        headers: { authorization: "DPoP session", dpop: "proof" },
+      }),
+      new NativeWebSocket.Connection(sockets, "wss://host/ws", { protocols: "t3" }),
+    ];
+    expect(opened.map((socket) => socket.readyState)).toEqual([0, 0]);
+    expect(native.connect.mock.calls.slice(1)).toEqual([
+      ["wss://host/ws", ["t3"], { authorization: "DPoP session", dpop: "proof" }],
+      ["wss://host/ws", ["t3"]],
+    ]);
+  });
+
   it("reports the server's close frame once and ignores later events", () => {
     const { emit, socket, events, id } = setup();
     emit("open", { id });

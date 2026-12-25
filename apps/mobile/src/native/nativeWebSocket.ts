@@ -1,3 +1,1 @@
-import * as Socket from "effect/socket/Socket";
-
-export const layer = Socket.layerWebSocketConstructorGlobal;
+export { layerReactNativeWebSocket as layer } from "./reactNativeWebSocket";
