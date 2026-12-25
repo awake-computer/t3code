@@ -1,3 +1,6 @@
+export * as AwakeBox from "./awakeBox.ts";
+export * from "./awakeBoxTarget.ts";
+export * as AwakeConsole from "./awakeConsole.ts";
 export * from "./catalog.ts";
 export * from "./diagnosis.ts";
 export * as Connectivity from "./connectivity.ts";

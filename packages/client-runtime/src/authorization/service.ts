@@ -24,6 +24,7 @@ import {
   mapRemoteDpopEnvironmentError,
   mapRemoteEnvironmentError,
 } from "../connection/errors.ts";
+import { AwakeBoxSessions } from "../connection/awakeBox.ts";
 import { DpopConnectionCredential } from "../connection/catalog.ts";
 import * as ConnectionCredentialStore from "../connection/credentialStore.ts";
 import {
@@ -198,6 +199,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
   const httpClient = yield* HttpClient.HttpClient;
   const tokenLock = yield* Semaphore.make(1);
   const directTokenLocks = yield* KeyedLock.make<string>();
+  const awakeBoxes = yield* Effect.serviceOption(AwakeBoxSessions);
   const tokenOwners = new Map<
     EnvironmentId,
     { readonly accessToken: string; readonly identity: ClientCapabilities.CloudSessionIdentity }
@@ -583,6 +585,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     connection: DirectDpopConnection,
     rejectedAccessToken?: string,
   ) {
+    if (connection.awakeBox !== undefined) {
+      return Option.isSome(awakeBoxes)
+        ? yield* awakeBoxes.value.authorize(connection.awakeBox, rejectedAccessToken)
+        : yield* credentialMissingError(connection.connectionId);
+    }
     return yield* directTokenLocks.withLock(
       connection.connectionId,
       Effect.gen(function* () {

@@ -3,6 +3,7 @@ import { RelayEnvironmentEndpointFailure } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
 
 import { MarkedText } from "../errors/translatable.ts";
+import { AwakeBoxConnectionTarget } from "./awakeBoxTarget.ts";
 
 const ConnectionTargetBase = {
   environmentId: EnvironmentId,
@@ -46,6 +47,7 @@ export const ConnectionTarget = Schema.Union([
   BearerConnectionTarget,
   RelayConnectionTarget,
   SshConnectionTarget,
+  AwakeBoxConnectionTarget,
 ]);
 export type ConnectionTarget = typeof ConnectionTarget.Type;
 
@@ -165,6 +167,8 @@ export interface DirectDpopConnection {
   /** The credential store key. */
   readonly connectionId: string;
   readonly httpBaseUrl: string;
+  /** Set when the token is an Awake box's, which renews at Awake's gateway, not with the host. */
+  readonly awakeBox?: string;
 }
 
 export interface PreparedConnection {

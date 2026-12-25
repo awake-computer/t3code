@@ -26,6 +26,8 @@ import {
   SshConnectionProfile,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import { AwakeBoxSessions } from "./awakeBox.ts";
+import type { AwakeBoxConnectionTarget } from "./awakeBoxTarget.ts";
 import {
   credentialMissingError,
   environmentMismatchError,
@@ -274,12 +276,29 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
   });
 });
 
+// Awake's build provides the box's sessions; any other build has no Awake box to connect to.
+const makeAwakeBoxBroker = Effect.fn("clientRuntime.connection.broker.makeAwakeBox")(function* () {
+  const sessions = yield* Effect.serviceOption(AwakeBoxSessions);
+  return Effect.fn("clientRuntime.connection.broker.awakeBox")(function* (
+    target: AwakeBoxConnectionTarget,
+  ) {
+    if (Option.isNone(sessions)) {
+      return yield* new ConnectionBlockedError({
+        reason: "unsupported",
+        ...translatableDetail(msg("This app does not open Awake boxes.")),
+      });
+    }
+    return { ...(yield* sessions.value.prepare(target)), target } satisfies PreparedConnection;
+  });
+});
+
 /** @public */
 export const make = Effect.gen(function* () {
   const primary = yield* makePrimaryBroker();
   const bearer = yield* makeBearerBroker();
   const relay = yield* makeRelayBroker();
   const ssh = yield* makeSshBroker();
+  const awakeBox = yield* makeAwakeBoxBroker();
   const httpClient = yield* HttpClient.HttpClient;
 
   const authorize = Effect.fn("clientRuntime.connection.broker.authorize")(function* (
@@ -302,6 +321,8 @@ export const make = Effect.gen(function* () {
           return relay(target);
         case "SshConnectionTarget":
           return ssh({ ...entry, target });
+        case "AwakeBoxConnectionTarget":
+          return awakeBox(target);
       }
     })();
     const { descriptor: authorizedDescriptor, ...prepared } = authorized;

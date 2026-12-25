@@ -8,6 +8,7 @@ import {
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 
+import { AwakeBoxConnectionTarget } from "./awakeBoxTarget.ts";
 import {
   BearerConnectionProfile,
   type ConnectionCatalogEntry,
@@ -44,6 +45,8 @@ export function connectionRouteId(target: ConnectionTarget): string {
     case "BearerConnectionTarget":
     case "SshConnectionTarget":
       return target.connectionId;
+    case "AwakeBoxConnectionTarget":
+      return "awake-box";
   }
 }
 
@@ -85,6 +88,8 @@ function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTar
       return new RelayConnectionTarget({ ...target, label });
     case "SshConnectionTarget":
       return new SshConnectionTarget({ ...target, label });
+    case "AwakeBoxConnectionTarget":
+      return new AwakeBoxConnectionTarget({ ...target, label });
   }
 }
 
@@ -137,6 +142,9 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
       return "relay";
     case "SshConnectionTarget":
       return "ssh";
+    // Awake's gateway, over the internet.
+    case "AwakeBoxConnectionTarget":
+      return "public";
     case "PrimaryConnectionTarget":
     case "BearerConnectionTarget": {
       const hostname = routeHostname(route);

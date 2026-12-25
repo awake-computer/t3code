@@ -2,6 +2,7 @@ import { DesktopSshEnvironmentTargetSchema, EnvironmentId } from "@t3tools/contr
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+import { AwakeBoxConnectionRegistration } from "./awakeBoxTarget.ts";
 import {
   BearerConnectionTarget,
   PrimaryConnectionTarget,
@@ -134,15 +135,18 @@ export type ConnectionRegistration = typeof ConnectionRegistration.Type;
 export const PlatformConnectionRegistration = Schema.Union([
   PrimaryConnectionRegistration,
   BearerConnectionRegistration,
+  // Awake's build lists the member's boxes from Awake, which the app can't remove.
+  AwakeBoxConnectionRegistration,
 ]);
 export type PlatformConnectionRegistration = typeof PlatformConnectionRegistration.Type;
 
 export function connectionRegistrationCatalogEntry(
-  registration: ConnectionRegistration | PrimaryConnectionRegistration,
+  registration: ConnectionRegistration | PlatformConnectionRegistration,
 ): ConnectionCatalogEntry {
   switch (registration._tag) {
     case "PrimaryConnectionRegistration":
     case "RelayConnectionRegistration":
+    case "AwakeBoxConnectionRegistration":
       return {
         target: registration.target,
         profile: Option.none(),
