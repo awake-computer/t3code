@@ -38,10 +38,24 @@ export interface AwakeChatGrant {
   readonly box: string;
 }
 
+/** A box of the member's, as Awake last observed it. */
+export interface AwakeBoxSummary {
+  /** The box's resource name, `orgs/{org}/boxes/{box}`. */
+  readonly name: string;
+  readonly displayName: string;
+  /** Whether a runner runs: the box is running, or running with nothing connected for a while. */
+  readonly up: boolean;
+}
+
 /** Awake's console, as the Awake app calls it: the routes the console's own pages call. */
 export class AwakeConsole extends Context.Service<
   AwakeConsole,
   {
+    /** The member's boxes, the main box first (FDD-0063), or just the main box without more boxes. */
+    readonly boxes: Effect.Effect<
+      ReadonlyArray<AwakeBoxSummary>,
+      ConnectionBlockedError | ConnectionTransientError
+    >;
     /** A connection token for the box's chat, which `box:attach` decides (FDD-0053 §6.2). */
     readonly chatToken: (
       box: string,
@@ -63,6 +77,22 @@ const decodeChatGrant = Schema.decodeUnknownEffect(
 const encodeChatTokenRequest = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ box: Schema.String })),
 );
+const BoxReply = Schema.Struct({
+  name: Schema.String,
+  display_name: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(Schema.Struct({ state: Schema.optionalKey(Schema.String) })),
+});
+const decodeBoxes = Schema.decodeUnknownEffect(
+  Schema.Struct({ boxes: Schema.optionalKey(Schema.Array(BoxReply)) }),
+);
+const decodeBox = Schema.decodeUnknownEffect(Schema.Struct({ box: BoxReply }));
+const UP_STATES: ReadonlySet<string> = new Set(["STATE_RUNNING", "STATE_IDLE"]);
+const boxSummary = (box: typeof BoxReply.Type): AwakeBoxSummary => ({
+  name: box.name,
+  displayName: box.display_name ?? box.name.slice(box.name.lastIndexOf("/") + 1),
+  up: UP_STATES.has(box.status?.state ?? ""),
+});
+
 const decodeRefusal = Schema.decodeUnknownOption(
   Schema.Struct({
     code: Schema.optionalKey(Schema.String),
@@ -214,6 +244,29 @@ export const make = Effect.gen(function* () {
     return yield* refusalError(403, { reason: "csrf_rejected" });
   });
 
+  /** A GET, which carries no CSRF token; `missing` is the status that answers nothing, not a refusal. */
+  const get = Effect.fnUntraced(function* (path: string, missing: number) {
+    const token = yield* currentToken;
+    const reply = yield* send("GET", path, token, {});
+    if (reply.status === missing) return Option.none<unknown>();
+    if (reply.status !== 200) return yield* refused(token, reply.status, reply.json);
+    return Option.some(reply.json);
+  });
+
+  const boxes = Effect.gen(function* () {
+    // Without more boxes, /v1/boxes is unimplemented (501), and the main box is all there is.
+    const listed = yield* get("/v1/boxes", 501);
+    if (Option.isSome(listed)) {
+      const decoded = yield* decodeBoxes(listed.value).pipe(Effect.mapError(invalidReplyError));
+      return (decoded.boxes ?? []).map(boxSummary);
+    }
+    // A member with no box yet has none (404); the console's Home makes it.
+    const main = yield* get("/v1/box", 404);
+    if (Option.isNone(main)) return [];
+    const decoded = yield* decodeBox(main.value).pipe(Effect.mapError(invalidReplyError));
+    return [boxSummary(decoded.box)];
+  }).pipe(Effect.withSpan("clientRuntime.awake.console.boxes"));
+
   const chatToken = Effect.fn("clientRuntime.awake.console.chatToken")(function* (box: string) {
     const json = yield* post(
       "/v1/chat-tokens",
@@ -225,7 +278,7 @@ export const make = Effect.gen(function* () {
     return { token: grant.token, url: grant.url, expiresAtEpochMs, box: grant.box };
   });
 
-  return AwakeConsole.of({ chatToken });
+  return AwakeConsole.of({ boxes, chatToken });
 });
 
 export const layer = Layer.effect(AwakeConsole, make);

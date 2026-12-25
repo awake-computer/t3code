@@ -15,11 +15,16 @@ export class AwakeBoxConnectionTarget extends Schema.TaggedClass<AwakeBoxConnect
   },
 ) {}
 
-/** A box the Awake app lists, from Awake's box list rather than from this device's storage. */
+/**
+ * A box the Awake app lists, from Awake's box list rather than from this device's storage. `up` is
+ * whether Awake observes it running: a box asleep stays listed, switched off, since a socket that
+ * finds it asleep would wake it (FDD-0024 §6.3.1), and the member wakes it on purpose instead.
+ */
 export class AwakeBoxConnectionRegistration extends Schema.TaggedClass<AwakeBoxConnectionRegistration>()(
   "AwakeBoxConnectionRegistration",
   {
     target: AwakeBoxConnectionTarget,
+    up: Schema.Boolean,
   },
 ) {}
 

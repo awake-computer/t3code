@@ -8,6 +8,7 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -18,6 +19,7 @@ import * as TokenStore from "../authorization/tokenStore.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import * as AwakeBox from "./awakeBox.ts";
+import { awakeBoxRegistrations } from "./awakeBoxSource.ts";
 import * as AwakeConsole from "./awakeConsole.ts";
 import { AwakeBoxConnectionTarget } from "./awakeBoxTarget.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
@@ -456,5 +458,117 @@ describe("T3 Code's connection layer with an Awake box", () => {
         ),
       ),
     );
+  });
+});
+
+describe("the member's boxes as T3 Code's environments", () => {
+  const SECOND = "orgs/acme/boxes/ada-2";
+  const CHAT2 = "https://chat-calm-owl.cell.awake-usercontent.test";
+  const box = (name: string, state: string, display_name?: string) => ({
+    name,
+    ...(display_name === undefined ? {} : { display_name }),
+    status: { state },
+  });
+
+  it.effect("reads the boxes, or the main box alone without more boxes", () => {
+    const many = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () =>
+        Response.json({
+          boxes: [box(BOX, "STATE_IDLE", "Ada"), box(SECOND, "STATE_HIBERNATED")],
+          options: {},
+        }),
+    });
+    const one = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () => Response.json({ code: "unimplemented" }, { status: 501 }),
+      [`GET ${CONSOLE}/v1/box`]: () => Response.json({ box: box(BOX, "STATE_RUNNING", "Ada") }),
+    });
+    const none = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () => Response.json({ code: "unimplemented" }, { status: 501 }),
+      [`GET ${CONSOLE}/v1/box`]: () =>
+        Response.json({ code: "not_found", reason: "BOX_NOT_FOUND" }, { status: 404 }),
+    });
+    const boxes = (client: HttpClient.HttpClient) =>
+      AwakeConsole.AwakeConsole.use((c) => c.boxes).pipe(Effect.provide(layers(client)));
+    return Effect.gen(function* () {
+      expect(yield* boxes(many.httpClient)).toEqual([
+        { name: BOX, displayName: "Ada", up: true },
+        { name: SECOND, displayName: "ada-2", up: false },
+      ]);
+      expect(yield* boxes(one.httpClient)).toEqual([{ name: BOX, displayName: "Ada", up: true }]);
+      expect(yield* boxes(none.httpClient)).toEqual([]);
+      // A GET carries the session and its proof, and no CSRF token.
+      expect(many.sent[0]?.headers).toMatchObject({
+        authorization: "DPoP console-session",
+        dpop: `proof GET ${CONSOLE}/v1/boxes console-session`,
+      });
+      expect(many.sent[0]?.headers).not.toHaveProperty("x-csrf-token");
+    });
+  });
+
+  it.effect("lists a box once it's up, switched off once asleep, and never wakes one", () => {
+    let listed = 0;
+    const { sent, httpClient } = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () => {
+        listed += 1;
+        // The spare wakes before the third listing, and Ada's box sleeps before the fourth.
+        const spare = listed >= 3 ? "STATE_RUNNING" : "STATE_SUSPENDED";
+        const main = listed >= 4 ? "STATE_HIBERNATED" : "STATE_RUNNING";
+        return Response.json({ boxes: [box(BOX, main, "Ada"), box(SECOND, spare, "Spare")] });
+      },
+      [`POST ${CONSOLE}/v1/chat-tokens`]: (request) => {
+        const second = request.body?.includes(SECOND) === true;
+        return Response.json({
+          token: second ? "chat-token-2" : "chat-token",
+          url: `${second ? CHAT2 : CHAT}/`,
+          expires_at: "1970-01-01T00:05:00Z",
+          box: second ? SECOND : BOX,
+        });
+      },
+      [`POST ${CHAT2}/__awake/native/session`]: () =>
+        Response.json({ session: "native-spare", expires_at: "1970-01-01T08:00:00Z" }),
+      [`GET ${CHAT2}/.well-known/t3/environment`]: () =>
+        new Response(
+          encodeDescriptor({
+            ...descriptor,
+            environmentId: EnvironmentId.make("environment-spare"),
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    });
+    const asked = (name: string) =>
+      sent.filter((s) => s.url.endsWith("/v1/chat-tokens") && s.body?.includes(`"${name}"`)).length;
+    return Effect.gen(function* () {
+      const listings = yield* awakeBoxRegistrations(
+        Stream.make(undefined, undefined, undefined, undefined),
+      ).pipe(
+        Stream.map((listing) =>
+          listing.map((r) => [r.target.environmentId, r.target.label, r.target.box, r.up]),
+        ),
+        Stream.runCollect,
+      );
+      // The second listing is the first's again, so it isn't emitted.
+      expect(listings).toEqual([
+        [["environment-box", "Ada", BOX, true]],
+        [
+          ["environment-box", "Ada", BOX, true],
+          ["environment-spare", "Spare", SECOND, true],
+        ],
+        [
+          ["environment-box", "Ada", BOX, false],
+          ["environment-spare", "Spare", SECOND, true],
+        ],
+      ]);
+      // Each box was asked for its environment once, the spare only once it was up.
+      expect(asked(BOX)).toBe(1);
+      expect(asked(SECOND)).toBe(1);
+    }).pipe(Effect.provide(layers(httpClient)));
+  });
+
+  it.effect("lists nothing once signed out", () => {
+    const { httpClient } = world();
+    return Effect.gen(function* () {
+      const listings = yield* awakeBoxRegistrations(Stream.make(undefined)).pipe(Stream.runCollect);
+      expect(listings).toEqual([[]]);
+    }).pipe(Effect.provide(layers(httpClient, { token: null })));
   });
 });

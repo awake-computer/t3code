@@ -1,4 +1,5 @@
 export * as AwakeBox from "./awakeBox.ts";
+export * from "./awakeBoxSource.ts";
 export * from "./awakeBoxTarget.ts";
 export * as AwakeConsole from "./awakeConsole.ts";
 export * from "./catalog.ts";
