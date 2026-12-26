@@ -6,7 +6,6 @@ import { useEffect, useState } from "react";
 import { BackHandler, Image, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -16,10 +15,9 @@ import { awakeConfig } from "./appConfig";
 import { awakeSessionAtom } from "./session";
 import { signInToAwake } from "./signIn";
 
-const LOCK: AppSymbolName = { ios: "lock", android: "lock" };
 const mark = require("../../../assets/awake/splash-mark.png");
 
-type Problem = "refused" | "unavailable" | "returned";
+type Problem = "refused" | "unavailable" | "returned" | "notReady";
 
 /** Awake's sign-in (FDD-0074 §6.2): the org's own sign-in, in the system's sign-in sheet. */
 export function AwakeSignInRouteScreen() {
@@ -67,6 +65,7 @@ export function AwakeSignInRouteScreen() {
     refused: gt`Awake refused that sign-in. Sign in again.`,
     unavailable: gt`Awake can't be reached right now. Try again in a moment.`,
     returned: gt`The sign-in didn't finish. Try again.`,
+    notReady: gt`Sign-in isn't available in the app yet. Try again later.`,
   };
 
   return (
@@ -99,7 +98,7 @@ export function AwakeSignInRouteScreen() {
             {gt`Sign in to ${{ product: "Awake" }}`}
           </Text>
           <Text className="text-center text-base text-foreground-secondary">
-            {gt`Your org's own sign-in opens next.`}
+            {gt`Your org's sign-in opens in your phone's browser.`}
           </Text>
           <View className="mt-4">
             <Button
@@ -116,16 +115,7 @@ export function AwakeSignInRouteScreen() {
               {problems[problem]}
             </Text>
           )}
-          <View className="flex-row items-start gap-2">
-            <SymbolView name={LOCK} size={14} tintColorClassName="accent-icon-muted" />
-            <Text className="min-w-0 shrink text-xs text-foreground-muted">
-              {gt`Your org's sign-in opens in a secure sheet from your phone's own browser. ${{ product: "Awake" }} never sees your password.`}
-            </Text>
-          </View>
         </View>
-        <Text className="mt-10 text-center text-2xs text-foreground-muted">
-          {gt`${{ app: "Awake Mobile" }} is built from ${{ product: "T3 Code" }}'s MIT-licensed source. Its licences are in Settings.`}
-        </Text>
       </ScreenScrollView>
     </View>
   );

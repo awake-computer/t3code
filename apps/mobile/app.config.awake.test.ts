@@ -58,7 +58,7 @@ it("builds Awake Mobile with T3CODE_DISTRIBUTION=awake", async () => {
     updates: { enabled: false, url: `https://u.expo.dev/${AWAKE_EAS_PROJECT_ID}` },
     ios: {
       bundleIdentifier: "computer.awake.mobile",
-      associatedDomains: ["applinks:app.awake.computer"],
+      associatedDomains: ["applinks:app.awake.computer", "webcredentials:app.awake.computer"],
     },
     android: { package: "computer.awake.mobile" },
     extra: {

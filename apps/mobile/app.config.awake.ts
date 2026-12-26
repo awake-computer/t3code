@@ -111,7 +111,9 @@ export function withAwakeDistribution(config: ExpoConfig, env: Env): ExpoConfig 
       icon: ASSETS.icon,
       bundleIdentifier: variant.id,
       ...(teamId ? { appleTeamId: teamId } : {}),
-      associatedDomains: [`applinks:${AWAKE_CONSOLE_HOST}`],
+      // The sign-in sheet takes its https return only from a domain that vouches for the app under
+      // webcredentials; applinks opens the app when the link is followed anywhere else.
+      associatedDomains: [`applinks:${AWAKE_CONSOLE_HOST}`, `webcredentials:${AWAKE_CONSOLE_HOST}`],
       entitlements: {
         ...config.ios?.entitlements,
         "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.id}`],

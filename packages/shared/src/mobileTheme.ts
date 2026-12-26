@@ -16,6 +16,10 @@ import {
   type ThemePreviewColors,
 } from "@t3tools/shared/themePreview";
 
+// Awake's palette, Paper and Soft dark, as wakebox generates it from its design tokens
+// (tools/web/t3-theme.mjs). A box publishes the same file to Chat. Replace it whole, never by hand.
+import awakeTheme from "./awakeTheme.json" with { type: "json" };
+
 export const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
   gray: "#6b7280",
   red: "#ef4444",
@@ -38,8 +42,15 @@ export const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
 };
 
 export const DEFAULT_MOBILE_THEME_ID = MOBILE_DEFAULT_THEME_ID;
-export const MOBILE_THEME_IDS = [...SHARED_MOBILE_THEME_IDS, "material-you"] as const;
-export type MobileThemeId = SharedMobileThemeId | "material-you";
+/** Awake's own palette, Awake Mobile's default. */
+export const AWAKE_MOBILE_THEME_ID = "awake";
+export const MOBILE_THEME_IDS = [
+  ...SHARED_MOBILE_THEME_IDS,
+  AWAKE_MOBILE_THEME_ID,
+  "material-you",
+] as const;
+export type MobileThemeId = PaletteThemeId | "material-you";
+type PaletteThemeId = SharedMobileThemeId | typeof AWAKE_MOBILE_THEME_ID;
 export type MobileThemeAppearance = ThemeAppearance;
 export type MobileThemeMode = MobileThemeAppearance | "system";
 export type MobileThemeIds = Readonly<Record<MobileThemeAppearance, MobileThemeId>>;
@@ -49,6 +60,7 @@ export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
   readonly label: string;
 }> = [
   { id: DEFAULT_MOBILE_THEME_ID, label: "T3 Code" },
+  { id: AWAKE_MOBILE_THEME_ID, label: "Match Awake" },
   { id: "material-you", label: "Material You" },
   ...BUILT_IN_THEMES.map((theme) => ({ id: theme.id as MobileThemeId, label: theme.label })),
 ];
@@ -56,31 +68,34 @@ export const MOBILE_THEME_OPTIONS: ReadonlyArray<{
 export type MobileThemeVariable = keyof ReturnType<typeof createMobileThemeVariables>;
 export type MobileThemeVariables = Readonly<Record<MobileThemeVariable, string>>;
 
-function normalizeMobileThemeId(value: unknown): MobileThemeId {
+function normalizeMobileThemeId(value: unknown, fallback: MobileThemeId): MobileThemeId {
   return typeof value === "string" && (MOBILE_THEME_IDS as readonly string[]).includes(value)
     ? (value as MobileThemeId)
-    : DEFAULT_MOBILE_THEME_ID;
+    : fallback;
 }
 
 export function normalizeMobileThemeMode(value: unknown): MobileThemeMode {
   return value === "light" || value === "dark" || value === "system" ? value : "system";
 }
 
-export function resolveMobileThemeIds(preferences: {
-  readonly themeId?: unknown;
-  readonly lightThemeId?: unknown;
-  readonly darkThemeId?: unknown;
-}): MobileThemeIds {
-  const legacyThemeId = normalizeMobileThemeId(preferences.themeId);
+export function resolveMobileThemeIds(
+  preferences: {
+    readonly themeId?: unknown;
+    readonly lightThemeId?: unknown;
+    readonly darkThemeId?: unknown;
+  },
+  fallback: MobileThemeId = DEFAULT_MOBILE_THEME_ID,
+): MobileThemeIds {
+  const legacyThemeId = normalizeMobileThemeId(preferences.themeId, fallback);
   return {
     light:
       preferences.lightThemeId === undefined
         ? legacyThemeId
-        : normalizeMobileThemeId(preferences.lightThemeId),
+        : normalizeMobileThemeId(preferences.lightThemeId, fallback),
     dark:
       preferences.darkThemeId === undefined
         ? legacyThemeId
-        : normalizeMobileThemeId(preferences.darkThemeId),
+        : normalizeMobileThemeId(preferences.darkThemeId, fallback),
   };
 }
 
@@ -470,10 +485,24 @@ export function createMobileThemeVariables(
   };
 }
 
+/**
+ * The phone paints its primary controls with messageAction, which Awake's palette keeps quiet for
+ * Chat's message buttons: here it's the brand, as on Awake's own primary buttons.
+ */
+function awakeColors(appearance: MobileThemeAppearance): ThemeColors {
+  const colors = appearance === "dark" ? awakeTheme.variants.dark : awakeTheme.colors;
+  return {
+    ...colors,
+    messageAction: colors.accent,
+    messageActionForeground: colors.accentForeground,
+  };
+}
+
 export function getMobileThemeColors(
-  themeId: SharedMobileThemeId,
+  themeId: PaletteThemeId,
   appearance: MobileThemeAppearance,
 ): ThemeColors {
+  if (themeId === AWAKE_MOBILE_THEME_ID) return awakeColors(appearance);
   if (themeId === DEFAULT_MOBILE_THEME_ID) {
     return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
   }
@@ -482,7 +511,7 @@ export function getMobileThemeColors(
 }
 
 export function getMobileThemeVariables(
-  themeId: SharedMobileThemeId,
+  themeId: PaletteThemeId,
   appearance: MobileThemeAppearance,
   overrides: Partial<MobileThemeVariables> | null = null,
 ): MobileThemeVariables {
@@ -496,7 +525,9 @@ export function getMobileThemeVariables(
         ? appearance === "light"
           ? colors.toolbarControl
           : colors.surface
-        : colors.muted;
+        : themeId === AWAKE_MOBILE_THEME_ID
+          ? colors.surface
+          : colors.muted;
   const mobileColors =
     themeId === DEFAULT_MOBILE_THEME_ID
       ? {
@@ -521,7 +552,17 @@ export function getMobileThemeVariables(
         : undefined,
   );
 
-  return overrides ? ({ ...baseVariables, ...overrides } as MobileThemeVariables) : baseVariables;
+  // The brand is for fills: Awake's links and accented text have an ink of their own.
+  const variables =
+    themeId === AWAKE_MOBILE_THEME_ID
+      ? {
+          ...baseVariables,
+          "--color-primary-text": colors.accentSurfaceForeground,
+          "--color-md-link": colors.accentSurfaceForeground,
+          "--color-user-bubble-skill-foreground": colors.accentSurfaceForeground,
+        }
+      : baseVariables;
+  return overrides ? ({ ...variables, ...overrides } as MobileThemeVariables) : variables;
 }
 
 export function getMobileThemePreviewColors(
@@ -530,8 +571,7 @@ export function getMobileThemePreviewColors(
 ): ThemePreviewColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
-  const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
-  const colors = getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
+  const colors = getMobileThemeColors(themeId, appearance);
   return {
     canvas: themeColorToNativeColor(colors.canvas),
     accent: themeColorToNativeColor(colors.accent),

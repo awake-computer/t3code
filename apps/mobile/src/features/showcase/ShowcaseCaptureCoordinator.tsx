@@ -25,6 +25,7 @@ import { enqueueThreadOutboxMessage } from "../../state/thread-outbox";
 import { environmentThreadShells } from "../../state/threads";
 import { holdEditingQueuedMessage } from "../../state/use-thread-outbox";
 import { workspaceConnections } from "../../state/workspace";
+import { defaultThemeId } from "../awake/theme";
 import { resolveThemeAppearance } from "../settings/appearance/AppearancePreferencesProvider";
 import {
   applyNativeShowcaseOrientation,
@@ -285,7 +286,7 @@ export function installShowcaseCapture(
 
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
     const storedPreferences = AsyncResult.isSuccess(preferences) ? preferences.value : null;
-    const themeIds = resolveMobileThemeIds(storedPreferences ?? {});
+    const themeIds = resolveMobileThemeIds(storedPreferences ?? {}, defaultThemeId);
     const themeApplied = isShowcaseThemeApplied({ launchRequestRead, requestedTheme, themeIds });
     // The write patches preferences optimistically, so the step it triggers
     // already sees the theme applied. A failed save rolls the patch back, and

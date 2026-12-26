@@ -19,9 +19,11 @@ import {
 import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
+import { otherBuildsThemeId } from "../../../awake/theme";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
+  awake: msg({ context: "color theme name" })`Match Awake`,
   grove: msg({ context: "color theme name" })`Grove`,
   ocean: msg({ context: "color theme name" })`Ocean`,
   ember: msg({ context: "color theme name" })`Ember`,
@@ -347,7 +349,9 @@ export function ThemeAppearanceSection() {
         <SectionLabel>{gt`Themes`}</SectionLabel>
         <View className="flex-row flex-wrap gap-3">
           {MOBILE_THEME_OPTIONS.filter(
-            (theme) => theme.id !== "material-you" || systemColorsAvailable,
+            (theme) =>
+              theme.id !== otherBuildsThemeId &&
+              (theme.id !== "material-you" || systemColorsAvailable),
           ).map((theme) => (
             <ThemeCard
               disabled={!isReady}

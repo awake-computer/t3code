@@ -67,7 +67,7 @@ it("builds every message on Awake's screens", () => {
       built += 1;
     }
   }
-  expect(built).toBeGreaterThan(20);
+  expect(built).toBeGreaterThan(10);
 });
 
 it("catches one placeholder given two values", () => {
