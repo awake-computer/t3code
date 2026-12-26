@@ -17,6 +17,11 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { awakeBuild, ServerConfig } from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import {
+  checkAwakeModelManifest,
+  logRefusedModelManifest,
+  readAwakeModelManifest,
+} from "./awakeModelManifest.ts";
 import { hasValidClaudeManifestAdapters } from "./ClaudeModelManifest.ts";
 import bundledManifestJson from "./model-manifest.json" with { type: "json" };
 import {
@@ -118,12 +123,6 @@ export const providerCompatibility = (
 ) =>
   resolveProviderCompatibility(manifest.compatibility, driver, version) ??
   resolveProviderCompatibility(BUNDLED_MODEL_MANIFEST.compatibility, driver, version);
-
-/** Leaves the versions to the bundled manifest's policies, which providerCompatibility falls back to. */
-function withoutCompatibility(manifest: ModelManifestData): ModelManifestData {
-  const { compatibility: _policies, ...models } = manifest;
-  return models;
-}
 
 function manifestUpdatedAtMs(manifest: ModelManifestData): number {
   if (manifest.updatedAt === undefined) return 0;
@@ -234,8 +233,10 @@ export const makeFor = Effect.fnUntraced(function* (awake: boolean) {
   // Only refresh takes the fetch semaphore; current must not wait on network I/O.
   const ensureDiskCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
       const fromDisk = yield* fileSystem.readFileString(cachePath).pipe(
         Effect.flatMap((raw) => decodeManifestCache(raw)),
+        Effect.tap((kept) => (awake ? checkAwakeModelManifest(kept.manifest, now) : Effect.void)),
         Effect.catchCause(() => Effect.succeed(null)),
       );
       if (fromDisk === null) return;
@@ -268,9 +269,12 @@ export const makeFor = Effect.fnUntraced(function* (awake: boolean) {
     lastAttemptMs = now;
     const fetched = yield* httpClient.get(MODEL_MANIFEST_URL).pipe(
       Effect.flatMap(HttpClientResponse.filterStatusOk),
-      Effect.flatMap((response) => response.json),
+      Effect.flatMap((response) =>
+        awake ? readAwakeModelManifest(response.stream, checksEnabled) : response.json,
+      ),
       Effect.flatMap((json) => decodeManifest(json)),
-      Effect.map((decoded) => (checksEnabled ? decoded : withoutCompatibility(decoded))),
+      Effect.tap((decoded) => (awake ? checkAwakeModelManifest(decoded, now) : Effect.void)),
+      Effect.tapError((error) => (awake ? logRefusedModelManifest(error) : Effect.void)),
       Effect.timeout(FETCH_TIMEOUT_MS),
       Effect.catchCause(() => Effect.succeed(null)),
     );

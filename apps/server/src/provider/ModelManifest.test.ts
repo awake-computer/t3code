@@ -10,6 +10,7 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { MAX_MANIFEST_BYTES, MAX_MODEL_NAME_LENGTH } from "./awakeModelManifest.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 
 const REMOTE_UPDATED_AT = "2099-01-01T00:00:00Z";
@@ -263,9 +264,19 @@ describe("ModelManifest service", () => {
           },
         ],
       };
+      // A word from a later T3 Code must not take the models with it.
+      const unread = {
+        ...REMOTE_MANIFEST,
+        compatibility: [
+          ...refusing.compatibility,
+          { driver: "codex", t3CodeRange: ">=0.0.1", ranges: [{ range: "<9.9.9", status: "new" }] },
+        ],
+      };
+      let remote: unknown = unread;
       const rated = (manifest: ModelManifest.ModelManifestData) =>
         ModelManifest.providerCompatibility(manifest, antigravity, "1.5.20")?.status;
       return Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(REMOTE_UPDATED_AT));
         const settings = yield* ServerSettings.ServerSettingsService;
         const service = yield* ModelManifest.makeFor(true);
         const refreshed = yield* service.refresh;
@@ -277,6 +288,8 @@ describe("ModelManifest service", () => {
         assert.deepStrictEqual(yield* rebooted.current, REMOTE_MANIFEST);
 
         yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+        assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
+        remote = refusing;
         assert.deepStrictEqual(yield* service.forceRefresh, refusing);
         assert.strictEqual(rated(yield* service.current), "broken");
       }).pipe(
@@ -284,13 +297,94 @@ describe("ModelManifest service", () => {
         Effect.provide(
           layerService({
             prefix: "model-manifest-awake-test",
-            response: () => Response.json(refusing),
+            response: () => Response.json(remote),
             settings: { enableProviderUpdateChecks: false },
           }),
         ),
       );
     },
   );
+
+  it.effect("holds Awake's build to lists dated by now and within its limits", () => {
+    const dated = (updatedAt: string) => ({ ...REMOTE_CLAUDE_MANIFEST, updatedAt });
+    const named = (names: object) => {
+      const { claudeAgent } = REMOTE_CLAUDE_MANIFEST.providers!;
+      const models = claudeAgent!.models.map((model) => ({ ...model, ...names }));
+      return {
+        ...dated("2099-01-01T01:00:00Z"),
+        providers: { claudeAgent: { ...claudeAgent!, models } },
+      };
+    };
+    const longest = "n".repeat(MAX_MODEL_NAME_LENGTH);
+    let body = "";
+    let chunksRead = 0;
+    // In pieces, as a body arrives, to see that the rest of one past the limit is never read.
+    const inPieces = () => {
+      const bytes = new TextEncoder().encode(body);
+      const piece = 64 * 1024;
+      chunksRead = 0;
+      return new Response(
+        new ReadableStream<Uint8Array>(
+          {
+            pull: (controller) => {
+              const start = chunksRead * piece;
+              if (start >= bytes.byteLength) return controller.close();
+              chunksRead += 1;
+              controller.enqueue(bytes.slice(start, start + piece));
+            },
+          },
+          { highWaterMark: 0 },
+        ),
+      );
+    };
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      yield* TestClock.setTime(Date.parse("2099-01-01T00:00:00Z"));
+      const service = yield* ModelManifest.makeFor(true);
+      const fetched = (manifest: object, padding = "") => {
+        body = JSON.stringify({ ...manifest, padding });
+        return service.forceRefresh;
+      };
+
+      // One dated ahead would outrank the correct list after it, so it waits for its own date.
+      const ahead = dated("2099-01-01T02:00:00Z");
+      const now = dated("2099-01-01T00:00:00Z");
+      assert.deepStrictEqual(yield* fetched(ahead), ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.deepStrictEqual(yield* fetched(now), now);
+      yield* fs.writeFileString(
+        path.join(stateDir, "model-manifest.json"),
+        yield* ModelManifest.encodeManifestCache({ fetchedAtMs: 0, manifest: ahead }),
+      );
+      const rebooted = yield* ModelManifest.makeFor(true);
+      assert.deepStrictEqual(yield* rebooted.current, ModelManifest.BUNDLED_MODEL_MANIFEST);
+
+      yield* TestClock.adjust("1 hour");
+      for (const field of ["name", "shortName", "subProvider"]) {
+        assert.deepStrictEqual(yield* fetched(named({ [field]: `${longest}n` })), now);
+      }
+      assert.deepStrictEqual(yield* fetched(named({}), "x".repeat(8 * MAX_MANIFEST_BYTES)), now);
+      assert.isAtMost(chunksRead * 64 * 1024, 2 * MAX_MANIFEST_BYTES);
+
+      const atTheLimits = named({ name: longest, shortName: longest, subProvider: longest });
+      const room = MAX_MANIFEST_BYTES - JSON.stringify({ ...atTheLimits, padding: "" }).length;
+      assert.deepStrictEqual(yield* fetched(atTheLimits, "x".repeat(room)), atTheLimits);
+      assert.deepStrictEqual(yield* fetched(now, "x".repeat(room)), atTheLimits);
+
+      yield* TestClock.adjust("1 hour");
+      assert.deepStrictEqual(yield* fetched(ahead), ahead);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerService({
+          prefix: "model-manifest-awake-limits-test",
+          response: inPieces,
+          settings: { enableProviderUpdateChecks: false },
+        }),
+      ),
+    );
+  });
 
   it.effect("does not fetch when provider update checks are disabled", () =>
     Effect.gen(function* () {

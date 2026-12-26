@@ -171,6 +171,33 @@ describe("Claude model catalog", () => {
     );
   });
 
+  it("leaves a box's Claude Code to Awake, and a copy that updates itself to its user", () => {
+    const catalog = catalogFromManifest(manifest());
+    const message = formatClaudeVersionUpgradeMessage(catalog, "3.1.9", undefined, true);
+    assert.strictEqual(
+      message,
+      "Claude Synthetic Next needs Claude Code v3.2.0 or newer. It appears in the model picker once Awake updates Claude Code in your box.",
+    );
+    const scoped = (latestVersion: string | null, canUpdate: boolean) =>
+      scopeClaudeUpgradeMessageToChannel(
+        catalog,
+        {
+          version: "3.1.9",
+          message,
+          versionAdvisory: { latestVersion, updateCommand: null, canUpdate },
+        },
+        true,
+      ).message;
+    for (const latestVersion of [null, "3.1.9", "3.2.0"]) {
+      assert.strictEqual(scoped(latestVersion, false), message);
+    }
+    assert.strictEqual(
+      scoped(null, true),
+      "Claude Code v3.1.9 is too old for Claude Synthetic Next. Upgrade to v3.2.0 or newer to access it.",
+    );
+    assert.isUndefined(formatClaudeVersionUpgradeMessage(catalog, "3.2.0", undefined, true));
+  });
+
   it("resolves aliases and declarative adapter mappings", () => {
     const base = manifest();
     const input: ModelManifestData = {

@@ -81,7 +81,8 @@ The bundled [`model-manifest.json`](../../apps/server/src/provider/model-manifes
 offline startup while remote fetches from `main` update metadata between releases. A bundled
 manifest outranks the cached remote copy by `updatedAt`, so **bump `updatedAt` on every edit**.
 Awake's build fetches its models even with provider update checks off, and leaves the compatibility
-policies to the bundled copy then, since Awake installs the agents.
+policies to the bundled copy then, since Awake installs the agents. It refuses a manifest dated ahead
+of the clock, which would outrank every correct one after it, so **never date an edit ahead**.
 Declare broken-version minimums in the manifest policy rather than as driver constants. Test catalog
 and adapter semantics with synthetic model names so adding a model never requires duplicating config
 in tests.
