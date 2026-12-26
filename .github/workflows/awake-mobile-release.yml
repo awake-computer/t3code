@@ -88,13 +88,13 @@ jobs:
         with:
           install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
 
-      - name: Check the Awake build's config
+      - name: Check the Awake build
         working-directory: apps/mobile
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          vp test run app.config.awake.test.ts
+          vp test run app.config.awake.test.ts src/features/awake
           python3 -B ../../.github/scripts/awake-ios-signing.test.py
           if [[ "$REF_NAME" == awake-mobile-v* ]]; then
             version="$(jq -r '.build["awake-production"].env.T3CODE_MOBILE_VERSION' eas.json)"

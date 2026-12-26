@@ -124,7 +124,7 @@ export function AwakeSignInRouteScreen() {
           </View>
         </View>
         <Text className="mt-10 text-center text-2xs text-foreground-muted">
-          {gt`${{ product: "Awake Mobile" }} is built from ${{ product: "T3 Code" }}'s MIT-licensed source. Its licences are in Settings.`}
+          {gt`${{ app: "Awake Mobile" }} is built from ${{ product: "T3 Code" }}'s MIT-licensed source. Its licences are in Settings.`}
         </Text>
       </ScreenScrollView>
     </View>
