@@ -4,13 +4,14 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { MAX_MANIFEST_BYTES, MAX_MODEL_NAME_LENGTH } from "./awakeModelManifest.ts";
+import { MAX_MANIFEST_BYTES, MAX_TEXT_LENGTH } from "./awakeModelManifest.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 
 const REMOTE_UPDATED_AT = "2099-01-01T00:00:00Z";
@@ -287,7 +288,9 @@ describe("ModelManifest service", () => {
         const rebooted = yield* ModelManifest.makeFor(true);
         assert.deepStrictEqual(yield* rebooted.current, REMOTE_MANIFEST);
 
+        // With the checks on the policies count, so one it can't read refuses the list, as upstream's.
         yield* settings.updateSettings({ enableProviderUpdateChecks: true });
+        remote = { ...unread, currentModels: {} };
         assert.deepStrictEqual(yield* service.forceRefresh, REMOTE_MANIFEST);
         remote = refusing;
         assert.deepStrictEqual(yield* service.forceRefresh, refusing);
@@ -307,21 +310,32 @@ describe("ModelManifest service", () => {
 
   it.effect("holds Awake's build to lists dated by now and within its limits", () => {
     const dated = (updatedAt: string) => ({ ...REMOTE_CLAUDE_MANIFEST, updatedAt });
-    const named = (names: object) => {
-      const { claudeAgent } = REMOTE_CLAUDE_MANIFEST.providers!;
-      const models = claudeAgent!.models.map((model) => ({ ...model, ...names }));
-      return {
-        ...dated("2099-01-01T01:00:00Z"),
-        providers: { claudeAgent: { ...claudeAgent!, models } },
-      };
-    };
-    const longest = "n".repeat(MAX_MODEL_NAME_LENGTH);
+    const { claudeAgent } = REMOTE_CLAUDE_MANIFEST.providers!;
+    const [model] = claudeAgent!.models;
+    // A text of any length that is a version too, in each kind of place the list has for one.
+    const text = (length: number) => "2.0.0-".padEnd(length, "n");
+    const holding = (held: string) => [
+      { providers: { claudeAgent: { ...claudeAgent!, models: [{ ...model!, name: held }] } } },
+      {
+        providers: {
+          claudeAgent: {
+            ...claudeAgent!,
+            models: [{ ...model!, adapter: { claudeCode: { minVersion: held } } }],
+          },
+        },
+      },
+      { providers: { codex: { profiles: { [held]: {} }, models: [] } } },
+      { currentModels: { codex: [held] } },
+    ];
     let body = "";
+    let status = 200;
+    let requests = 0;
     let chunksRead = 0;
     // In pieces, as a body arrives, to see that the rest of one past the limit is never read.
     const inPieces = () => {
       const bytes = new TextEncoder().encode(body);
       const piece = 64 * 1024;
+      requests += 1;
       chunksRead = 0;
       return new Response(
         new ReadableStream<Uint8Array>(
@@ -335,12 +349,27 @@ describe("ModelManifest service", () => {
           },
           { highWaterMark: 0 },
         ),
+        { status },
       );
     };
+    const logged: Array<unknown> = [];
+    const layerLog = Logger.layer([Logger.make(({ message }) => void logged.push(message))]);
+    const refused = (reason: string) => [
+      "Refused the model manifest it fetched.",
+      { errorTag: "ModelManifestRefused", reason },
+    ];
     return Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const { stateDir } = yield* ServerConfig.ServerConfig;
+      const reboot = (kept: ModelManifest.ModelManifestData) =>
+        ModelManifest.encodeManifestCache({ fetchedAtMs: 0, manifest: kept }).pipe(
+          Effect.flatMap((contents) =>
+            fs.writeFileString(path.join(stateDir, "model-manifest.json"), contents),
+          ),
+          Effect.andThen(ModelManifest.makeFor(true)),
+          Effect.flatMap((rebooted) => rebooted.current),
+        );
       yield* TestClock.setTime(Date.parse("2099-01-01T00:00:00Z"));
       const service = yield* ModelManifest.makeFor(true);
       const fetched = (manifest: object, padding = "") => {
@@ -348,31 +377,51 @@ describe("ModelManifest service", () => {
         return service.forceRefresh;
       };
 
-      // One dated ahead would outrank the correct list after it, so it waits for its own date.
+      // One dated ahead would outrank the correct list after it, so it waits for its own date. Like
+      // a failed fetch it is asked for again within minutes, and so is the list that corrects it.
       const ahead = dated("2099-01-01T02:00:00Z");
       const now = dated("2099-01-01T00:00:00Z");
-      assert.deepStrictEqual(yield* fetched(ahead), ModelManifest.BUNDLED_MODEL_MANIFEST);
-      assert.deepStrictEqual(yield* fetched(now), now);
-      yield* fs.writeFileString(
-        path.join(stateDir, "model-manifest.json"),
-        yield* ModelManifest.encodeManifestCache({ fetchedAtMs: 0, manifest: ahead }),
-      );
-      const rebooted = yield* ModelManifest.makeFor(true);
-      assert.deepStrictEqual(yield* rebooted.current, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      body = JSON.stringify(ahead);
+      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.deepStrictEqual(logged, [refused("dated ahead of the clock")]);
+      body = JSON.stringify(now);
+      yield* TestClock.adjust("4 minutes");
+      assert.deepStrictEqual(yield* service.refresh, ModelManifest.BUNDLED_MODEL_MANIFEST);
+      assert.strictEqual(requests, 1);
+      yield* TestClock.adjust("1 minute");
+      assert.deepStrictEqual(yield* service.refresh, now);
+      assert.strictEqual(requests, 2);
+      assert.deepStrictEqual(yield* reboot(ahead), ModelManifest.BUNDLED_MODEL_MANIFEST);
 
-      yield* TestClock.adjust("1 hour");
-      for (const field of ["name", "shortName", "subProvider"]) {
-        assert.deepStrictEqual(yield* fetched(named({ [field]: `${longest}n` })), now);
+      logged.length = 0;
+      for (const place of holding(text(MAX_TEXT_LENGTH + 1))) {
+        const tooLong = { ...now, ...place };
+        assert.deepStrictEqual(yield* fetched(tooLong), now);
+        assert.deepStrictEqual(yield* reboot(tooLong), ModelManifest.BUNDLED_MODEL_MANIFEST);
       }
-      assert.deepStrictEqual(yield* fetched(named({}), "x".repeat(8 * MAX_MANIFEST_BYTES)), now);
+      assert.deepStrictEqual(
+        logged,
+        holding("").map(() => refused("a text in it is too long")),
+      );
+      for (const place of holding(text(MAX_TEXT_LENGTH))) {
+        assert.deepStrictEqual(yield* fetched({ ...now, ...place }), { ...now, ...place });
+      }
+
+      logged.length = 0;
+      const held = yield* service.current;
+      assert.deepStrictEqual(yield* fetched(now, "x".repeat(8 * MAX_MANIFEST_BYTES)), held);
       assert.isAtMost(chunksRead * 64 * 1024, 2 * MAX_MANIFEST_BYTES);
+      const room = MAX_MANIFEST_BYTES - JSON.stringify({ ...now, padding: "" }).length;
+      assert.deepStrictEqual(yield* fetched(now, "x".repeat(room + 1)), held);
+      assert.deepStrictEqual(logged, [refused("too large"), refused("too large")]);
+      // One that never came is the network's to explain, and every box offline would log it.
+      status = 503;
+      assert.deepStrictEqual(yield* fetched(now), held);
+      assert.strictEqual(logged.length, 2);
+      status = 200;
+      assert.deepStrictEqual(yield* fetched(now, "x".repeat(room)), now);
 
-      const atTheLimits = named({ name: longest, shortName: longest, subProvider: longest });
-      const room = MAX_MANIFEST_BYTES - JSON.stringify({ ...atTheLimits, padding: "" }).length;
-      assert.deepStrictEqual(yield* fetched(atTheLimits, "x".repeat(room)), atTheLimits);
-      assert.deepStrictEqual(yield* fetched(now, "x".repeat(room)), atTheLimits);
-
-      yield* TestClock.adjust("1 hour");
+      yield* TestClock.adjust("2 hours");
       assert.deepStrictEqual(yield* fetched(ahead), ahead);
     }).pipe(
       Effect.scoped,
@@ -381,7 +430,7 @@ describe("ModelManifest service", () => {
           prefix: "model-manifest-awake-limits-test",
           response: inPieces,
           settings: { enableProviderUpdateChecks: false },
-        }),
+        }).pipe(Layer.provideMerge(layerLog)),
       ),
     );
   });

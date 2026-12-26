@@ -386,11 +386,10 @@ const HOMEBREW_STABLE_CASK_UPDATE_COMMAND = "brew upgrade --cask claude-code";
 const HOMEBREW_LATEST_CASK_SWITCH_COMMAND =
   "brew uninstall --cask claude-code && brew install --cask claude-code@latest";
 
-/**
- * `awake` is Awake's build, in a box: Awake brings the newer Claude Code there, so there is nothing
- * for the user to upgrade, as the model picker says. A copy of their own that can update itself is
- * still theirs to.
- */
+/** In a box Awake brings the newer Claude Code, so there is nothing there for the user to upgrade. */
+const AWAKE_BRINGS_IT =
+  "It appears in the model picker once Awake updates Claude Code in your box.";
+
 export function formatClaudeVersionUpgradeMessage(
   catalog: ClaudeModelCatalog,
   version: string | null,
@@ -399,7 +398,6 @@ export function formatClaudeVersionUpgradeMessage(
     readonly updateCommand: string | null;
     readonly canUpdate?: boolean;
   },
-  awake = awakeBuild,
 ): string | undefined {
   const unavailable = catalog.models
     .filter(
@@ -413,8 +411,9 @@ export function formatClaudeVersionUpgradeMessage(
   if (!unavailable?.compatibility.minVersion) return undefined;
   const versionLabel = version ? `v${version}` : "the installed version";
   const minVersion = unavailable.compatibility.minVersion;
-  if (awake && channel?.canUpdate !== true) {
-    return `${unavailable.model.name} needs Claude Code v${minVersion} or newer. It appears in the model picker once Awake updates Claude Code in your box.`;
+  // A copy that can update itself is one the user put there, so it is still theirs to upgrade.
+  if (awakeBuild && channel?.canUpdate !== true) {
+    return `${unavailable.model.name} needs Claude Code v${minVersion} or newer. ${AWAKE_BRINGS_IT}`;
   }
   const latestVersion = channel?.latestVersion;
   if (latestVersion && compareSemverVersions(latestVersion, minVersion) < 0) {
@@ -440,17 +439,24 @@ export function scopeClaudeUpgradeMessageToChannel<
         }
       | undefined;
   },
->(catalog: ClaudeModelCatalog, provider: P, awake = awakeBuild): P {
+>(catalog: ClaudeModelCatalog, provider: P): P {
   const channel = provider.versionAdvisory;
+  if (awakeBuild) {
+    // By how the message ends, since the catalog may have changed since the check that worded it.
+    if (!provider.message?.endsWith(AWAKE_BRINGS_IT)) return provider;
+    return {
+      ...provider,
+      message: formatClaudeVersionUpgradeMessage(catalog, provider.version, channel),
+    };
+  }
   if (
-    !(channel?.latestVersion || (awake && channel?.canUpdate)) ||
+    !channel?.latestVersion ||
     provider.message === undefined ||
-    provider.message !==
-      formatClaudeVersionUpgradeMessage(catalog, provider.version, undefined, awake)
+    provider.message !== formatClaudeVersionUpgradeMessage(catalog, provider.version)
   ) {
     return provider;
   }
-  const message = formatClaudeVersionUpgradeMessage(catalog, provider.version, channel, awake);
+  const message = formatClaudeVersionUpgradeMessage(catalog, provider.version, channel);
   return message === undefined ? provider : { ...provider, message };
 }
 
