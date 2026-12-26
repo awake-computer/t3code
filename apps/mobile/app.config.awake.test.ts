@@ -13,6 +13,7 @@ const STUBBED = [
   "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
   "EXPO_PUBLIC_OTLP_TRACES_TOKEN",
   "AWAKE_APPLE_TEAM_ID",
+  "AWAKE_CONSOLE_HOST",
 ] as const;
 vi.mock("../../scripts/lib/public-config.ts", () => ({
   loadRepoEnv: () => Object.fromEntries(STUBBED.map((name) => [name, process.env[name]])),
@@ -160,6 +161,22 @@ it("takes Awake's Apple team from AWAKE_APPLE_TEAM_ID, and refuses one that isn'
   await expect(
     loadConfig({ T3CODE_DISTRIBUTION: "awake", AWAKE_APPLE_TEAM_ID: "abc" }),
   ).rejects.toThrow("AWAKE_APPLE_TEAM_ID");
+});
+
+it("signs in to the console AWAKE_CONSOLE_HOST names, everywhere the build names one", async () => {
+  const config = await loadConfig({
+    T3CODE_DISTRIBUTION: "awake",
+    AWAKE_CONSOLE_HOST: "app.dev.awake.computer",
+  });
+  expect(config.ios?.associatedDomains).toEqual([
+    "applinks:app.dev.awake.computer",
+    "webcredentials:app.dev.awake.computer",
+  ]);
+  expect(config.extra?.awake).toEqual({ consoleOrigin: "https://app.dev.awake.computer" });
+  expect(strings(config).filter((value) => value.includes("app.awake.computer"))).toEqual([]);
+  await expect(
+    loadConfig({ T3CODE_DISTRIBUTION: "awake", AWAKE_CONSOLE_HOST: "app.example.test" }),
+  ).rejects.toThrow("AWAKE_CONSOLE_HOST must be");
 });
 
 it("names icons that exist", async () => {

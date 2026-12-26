@@ -17,8 +17,11 @@ export const AWAKE_EAS_PROJECT_ID = "de171357-8c4d-4910-b61c-0a0129366ba2";
 const AWAKE_EAS_OWNER = "gad-systems";
 const AWAKE_EAS_SLUG = "awake";
 
-/** The console's origin, whose /m/auth/done only Awake Mobile claims (FDD-0074 §6.2). */
-const AWAKE_CONSOLE_HOST = "app.awake.computer";
+/**
+ * The consoles a build may sign in to, by AWAKE_CONSOLE_HOST: live's, the default, or dev's. A
+ * build has one, whose /m/auth/done only Awake Mobile claims (FDD-0074 §6.2).
+ */
+const AWAKE_CONSOLE_HOSTS = ["app.awake.computer", "app.dev.awake.computer"] as const;
 const AWAKE_SIGN_IN_RETURN_PATH = "/m/auth/done";
 
 const VARIANTS = {
@@ -63,7 +66,8 @@ const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/;
 
 /**
  * Returns config as Awake Mobile's build when env asks for it, and config itself otherwise. It
- * throws on an Awake build that would carry a service of T3's, or an Apple team ID that isn't one.
+ * throws on an Awake build that would carry a service of T3's, a console that isn't Awake's, or an
+ * Apple team ID that isn't one.
  */
 export function withAwakeDistribution(config: ExpoConfig, env: Env): ExpoConfig {
   const distribution = env.T3CODE_DISTRIBUTION;
@@ -78,6 +82,10 @@ export function withAwakeDistribution(config: ExpoConfig, env: Env): ExpoConfig 
   const teamId = env.AWAKE_APPLE_TEAM_ID?.trim();
   if (teamId && !APPLE_TEAM_ID_PATTERN.test(teamId)) {
     throw new Error("AWAKE_APPLE_TEAM_ID must be Apple's ten-character team ID.");
+  }
+  const consoleHost = env.AWAKE_CONSOLE_HOST?.trim() || AWAKE_CONSOLE_HOSTS[0];
+  if (!AWAKE_CONSOLE_HOSTS.some((host) => host === consoleHost)) {
+    throw new Error(`AWAKE_CONSOLE_HOST must be ${AWAKE_CONSOLE_HOSTS.join(" or ")}.`);
   }
   const variant = VARIANTS[(config.extra?.appVariant as AppVariant | undefined) ?? "production"];
   const { NSAllowsArbitraryLoads: _ats, ...ats } =
@@ -113,7 +121,7 @@ export function withAwakeDistribution(config: ExpoConfig, env: Env): ExpoConfig 
       ...(teamId ? { appleTeamId: teamId } : {}),
       // The sign-in sheet takes its https return only from a domain that vouches for the app under
       // webcredentials; applinks opens the app when the link is followed anywhere else.
-      associatedDomains: [`applinks:${AWAKE_CONSOLE_HOST}`, `webcredentials:${AWAKE_CONSOLE_HOST}`],
+      associatedDomains: [`applinks:${consoleHost}`, `webcredentials:${consoleHost}`],
       entitlements: {
         ...config.ios?.entitlements,
         "keychain-access-groups": [`$(AppIdentifierPrefix)${variant.id}`],
@@ -138,9 +146,7 @@ export function withAwakeDistribution(config: ExpoConfig, env: Env): ExpoConfig 
         {
           action: "VIEW",
           autoVerify: true,
-          data: [
-            { scheme: "https", host: AWAKE_CONSOLE_HOST, pathPrefix: AWAKE_SIGN_IN_RETURN_PATH },
-          ],
+          data: [{ scheme: "https", host: consoleHost, pathPrefix: AWAKE_SIGN_IN_RETURN_PATH }],
           category: ["BROWSABLE", "DEFAULT"],
         },
       ],
@@ -150,7 +156,7 @@ export function withAwakeDistribution(config: ExpoConfig, env: Env): ExpoConfig 
     extra: {
       ...withoutT3Services(config.extra ?? {}),
       distribution: AWAKE_DISTRIBUTION,
-      awake: { consoleOrigin: `https://${AWAKE_CONSOLE_HOST}` },
+      awake: { consoleOrigin: `https://${consoleHost}` },
       eas: { projectId: AWAKE_EAS_PROJECT_ID, observe: { endpointUrl: "https://observe.invalid" } },
     },
   };
