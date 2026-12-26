@@ -65,14 +65,18 @@
     "awake-preview": {
       "extends": "preview",
       "env": {
-        "T3CODE_DISTRIBUTION": "awake"
+        "T3CODE_DISTRIBUTION": "awake",
+        "T3CODE_MOBILE_VERSION": "1.0.0",
+        "AWAKE_APPLE_TEAM_ID": "PX482WHT22"
       },
       "channel": "awake-preview"
     },
     "awake-production": {
       "extends": "production",
       "env": {
-        "T3CODE_DISTRIBUTION": "awake"
+        "T3CODE_DISTRIBUTION": "awake",
+        "T3CODE_MOBILE_VERSION": "1.0.0",
+        "AWAKE_APPLE_TEAM_ID": "PX482WHT22"
       },
       "channel": "awake-production"
     },
@@ -96,6 +100,15 @@
     }
   },
   "submit": {
+    "awake-production": {
+      "ios": {
+        "ascAppId": "6852299898",
+        "appleTeamId": "PX482WHT22",
+        "ascApiKeyPath": "$EXPO_ASC_API_KEY_PATH",
+        "ascApiKeyId": "$EXPO_ASC_KEY_ID",
+        "ascApiKeyIssuerId": "$EXPO_ASC_ISSUER_ID"
+      }
+    },
     "testflight": {
       "extends": "production"
     },

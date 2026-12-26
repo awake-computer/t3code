@@ -5,15 +5,16 @@ name: Awake Mobile build
 # `eas build` can read app.config.ts, then queues the build and links it in the run's summary.
 #
 # A tag `awake-mobile-preview-<n>` queues the awake-preview profile, an internal build for the team's
-# own devices. A tag `awake-mobile-v<version>-<n>` queues awake-production, the store build. Once
-# this file is on the default branch, a manual run picks the profile and the platform.
+# own devices. A tag `awake-mobile-v<version>-<n>` queues awake-production for iOS, and EAS sends that
+# build to TestFlight once it is built; <version> is eas.json's. Once this file is on the default
+# branch, a manual run picks the profile and the platform.
 #
 # The Expo token is the environment secret AWAKE_EXPO_TOKEN in `awake-eas`, which only Awake's
 # branches and these tags may use. It enters the job after the install has run the dependencies'
-# scripts, for `eas build` alone.
+# scripts, for the EAS CLI alone. So does the App Store Connect key, AWAKE_ASC_*, used for iOS store
+# builds: it makes the certificate and profiles, which EAS keeps, and submits to TestFlight.
 #
-# Not yet: submitting to TestFlight and Google Play waits on the App Store Connect app, the Apple
-# team and the Play listing (FDD-0074 §13, slice c).
+# Not yet: Android's store build has no tag until Google Play has the app's listing.
 
 on:
   push:
@@ -64,7 +65,7 @@ jobs:
             platform=android
           elif [[ "$REF_NAME" =~ ^awake-mobile-v[0-9]+\.[0-9]+\.[0-9]+-[1-9][0-9]*$ ]]; then
             profile=awake-production
-            platform=all
+            platform=ios
           else
             echo "A build tag is awake-mobile-preview-<n> or awake-mobile-v<version>-<n>, not $REF_NAME." >&2
             exit 1
@@ -89,7 +90,19 @@ jobs:
 
       - name: Check the Awake build's config
         working-directory: apps/mobile
-        run: vp test run app.config.awake.test.ts
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          vp test run app.config.awake.test.ts
+          python3 -B ../../.github/scripts/awake-ios-signing.test.py
+          if [[ "$REF_NAME" == awake-mobile-v* ]]; then
+            version="$(jq -r '.build["awake-production"].env.T3CODE_MOBILE_VERSION' eas.json)"
+            if [[ "$REF_NAME" != "awake-mobile-v$version-"* ]]; then
+              echo "$REF_NAME isn't a tag for eas.json's version, $version." >&2
+              exit 1
+            fi
+          fi
 
       - name: Setup EAS
         uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8.2.1
@@ -114,14 +127,38 @@ jobs:
         working-directory: apps/mobile
         env:
           EXPO_TOKEN: ${{ secrets.AWAKE_EXPO_TOKEN }}
+          ASC_KEY_P8: ${{ secrets.AWAKE_ASC_API_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.AWAKE_ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.AWAKE_ASC_ISSUER_ID }}
           T3CODE_DISTRIBUTION: awake
-          AWAKE_APPLE_TEAM_ID: ${{ vars.AWAKE_APPLE_TEAM_ID }}
           PROFILE: ${{ steps.plan.outputs.profile }}
           PLATFORM: ${{ steps.plan.outputs.platform }}
         run: |
           set -euo pipefail
-          eas build --platform "$PLATFORM" --profile "$PROFILE" --non-interactive --no-wait --json > "$RUNNER_TEMP/builds.json"
-          {
-            echo "### Awake Mobile: \`$PROFILE\`"
-            jq -r '.[] | "- \(.platform): [\(.id)](https://expo.dev/accounts/gad-systems/projects/awake/builds/\(.id))"' "$RUNNER_TEMP/builds.json"
-          } >> "$GITHUB_STEP_SUMMARY"
+          # One platform at a time: only iOS has a store to submit to.
+          queue() {
+            eas build --platform "$1" --profile "$PROFILE" --non-interactive --no-wait --json "${@:2}" > "$RUNNER_TEMP/$1.json"
+            {
+              echo "### Awake Mobile: \`$PROFILE\`"
+              jq -r '.[] | "- \(.platform): [\(.id)](https://expo.dev/accounts/gad-systems/projects/awake/builds/\(.id))"' "$RUNNER_TEMP/$1.json"
+            } >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          if [[ "$PLATFORM" != ios ]]; then
+            queue android
+          fi
+          if [[ "$PLATFORM" != android ]]; then
+            if [[ "$PROFILE" == awake-production ]]; then
+              key="$RUNNER_TEMP/asc.p8"
+              trap 'rm -f "$key"' EXIT
+              (umask 077 && printf '%s\n' "$ASC_KEY_P8" > "$key")
+              unset ASC_KEY_P8
+              export EXPO_ASC_API_KEY_PATH="$key" EXPO_ASC_KEY_ID="$ASC_KEY_ID" EXPO_ASC_ISSUER_ID="$ASC_ISSUER_ID"
+              EXPO_APPLE_TEAM_ID="$(jq -r '.build["awake-production"].env.AWAKE_APPLE_TEAM_ID' eas.json)"
+              export EXPO_APPLE_TEAM_ID EXPO_APPLE_TEAM_TYPE=COMPANY_OR_ORGANIZATION
+              python3 ../../.github/scripts/awake-ios-signing.py eas credentials:configure-build --platform ios --profile "$PROFILE"
+              queue ios --auto-submit
+            else
+              queue ios
+            fi
+          fi
