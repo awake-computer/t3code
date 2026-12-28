@@ -9,5 +9,7 @@ const [ours, theirs] =
 
 /** The theme this build starts with. */
 export const defaultThemeId = ours;
-/** The other build's default, which Settings doesn't offer here. */
-export const otherBuildsThemeId = theirs;
+/** The themes Settings doesn't offer: the other build's default, and T3 Chat's in Awake's. */
+export const otherBuildsThemeIds: ReadonlySet<string> = new Set(
+  awakeConfig === null ? [theirs] : [theirs, "t3-chat"],
+);

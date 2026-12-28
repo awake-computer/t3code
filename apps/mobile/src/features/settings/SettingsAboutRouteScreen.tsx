@@ -11,6 +11,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { useDeadlinePassed } from "../../lib/clock";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { awakeConfig } from "../awake/appConfig";
+import { AWAKE_SECURITY_URL } from "../awake/site";
 import {
   type AppUpdateCheckState,
   isAppUpdateCheckAvailable,
@@ -130,13 +133,23 @@ function AppSettingsSection() {
   return (
     <SettingsSection title={gt({ context: "settings section about this mobile app" })`App`}>
       <SettingsRow icon="internaldrive" label={gt`Client Storage`} target="SettingsClientStorage" />
-      <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
+      {awakeConfig === null ? (
+        <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
+      ) : null}
       <SettingsRow
         icon="doc.on.doc"
         label={gt`Open source licenses`}
         target="SettingsOpenSourceLicenses"
       />
-      <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
+      {awakeConfig === null ? (
+        <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
+      ) : (
+        <SettingsRow
+          icon={{ ios: "lock.shield", android: "lock" }}
+          label={gt`Security`}
+          onPress={() => void tryOpenExternalUrl(AWAKE_SECURITY_URL)}
+        />
+      )}
       {updateCheckAvailable ? (
         <Pressable
           accessibilityLabel={gt`Version ${{ version: versionLabel }}`}

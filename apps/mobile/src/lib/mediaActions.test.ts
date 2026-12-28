@@ -77,6 +77,7 @@ vi.mock("expo-haptics", () => ({
   notificationAsync: async () => {},
   NotificationFeedbackType: { Success: "success" },
 }));
+vi.mock("../features/awake/appConfig", () => ({ awakeConfig: null }));
 vi.mock("./copyTextWithHaptic", () => ({ copyTextWithHaptic: state.copy }));
 vi.mock("./localAttachmentPreview", () => ({
   loadLocalAttachmentPreview: async () => ({ share: state.shareDraft, dispose: vi.fn() }),

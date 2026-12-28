@@ -22,6 +22,7 @@ import {
   RUNTIME_MODE_CHOICES,
   withManagedRuntimeModeLimits,
 } from "../threads/thread-settings-options";
+import { awakeConfig } from "../awake/appConfig";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { BranchNamingSettings } from "./components/BranchNamingSettings";
@@ -627,7 +628,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     )}
                   />
                 ) : null}
-                {!projectSelected ? (
+                {!projectSelected && awakeConfig === null ? (
                   <SettingsSection title={gt`Manage environments`}>
                     {selectedTargets.map((target) => (
                       <SettingsRow
@@ -671,21 +672,24 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       onValueChange={(value) => write({ continueThreadsAfterServerUpdate: value })}
                     />
                   </View>
-                  <View className="border-t border-border-subtle">
-                    <SettingsSwitchRow
-                      icon="bolt.circle"
-                      label={gt`Keep awake while agents work`}
-                      subtitle={managedSubtitle(
-                        "keepAwakeWhileAgentsWork",
-                        projectSelected
-                          ? gt`Environment-wide setting. Select All projects to change it.`
-                          : gt`Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.`,
-                      )}
-                      value={uniform("keepAwakeWhileAgentsWork")}
-                      disabled={disabledFor("keepAwakeWhileAgentsWork")}
-                      onValueChange={(value) => write({ keepAwakeWhileAgentsWork: value })}
-                    />
-                  </View>
+                  {/* Awake's own sleep settings and policy decide when a box sleeps. */}
+                  {awakeConfig === null ? (
+                    <View className="border-t border-border-subtle">
+                      <SettingsSwitchRow
+                        icon="bolt.circle"
+                        label={gt`Keep awake while agents work`}
+                        subtitle={managedSubtitle(
+                          "keepAwakeWhileAgentsWork",
+                          projectSelected
+                            ? gt`Environment-wide setting. Select All projects to change it.`
+                            : gt`Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.`,
+                        )}
+                        value={uniform("keepAwakeWhileAgentsWork")}
+                        disabled={disabledFor("keepAwakeWhileAgentsWork")}
+                        onValueChange={(value) => write({ keepAwakeWhileAgentsWork: value })}
+                      />
+                    </View>
+                  ) : null}
                 </SettingsSection>
               </>
             ) : null}

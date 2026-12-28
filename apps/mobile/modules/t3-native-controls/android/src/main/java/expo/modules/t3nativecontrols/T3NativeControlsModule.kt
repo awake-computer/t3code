@@ -176,12 +176,14 @@ private fun saveToMediaLibrary(context: Context, source: Uri, mimeType: String, 
   val video = mimeType.startsWith("video/")
   val kind = if (video) "video" else "image"
   val resolver = context.contentResolver
+  // As src/lib/appName.ts names it, which says where the file went.
+  val folder = if (context.packageName.startsWith("computer.awake.")) "Awake" else "T3 Code"
   val values = ContentValues().apply {
     put(MediaStore.MediaColumns.DISPLAY_NAME, name)
     put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
     put(
       MediaStore.MediaColumns.RELATIVE_PATH,
-      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code"
+      "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/$folder"
     )
     put(MediaStore.MediaColumns.IS_PENDING, 1)
   }

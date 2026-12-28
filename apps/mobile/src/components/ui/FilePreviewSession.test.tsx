@@ -23,6 +23,7 @@ const harness = vi.hoisted(() => ({
   presentationFinished: false,
 }));
 
+vi.mock("../../features/awake/appConfig", () => ({ awakeConfig: null }));
 vi.mock("../../state/assets", () => ({
   refreshAssetUrl: harness.refreshAssetUrl,
   useRefreshAssetUrl: (environmentId: string, resource: { url: string }) => () =>

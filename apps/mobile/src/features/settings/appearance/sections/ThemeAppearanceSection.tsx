@@ -19,7 +19,7 @@ import {
 import { getMobileUniwindThemeName } from "../../../../lib/mobileThemeRuntime";
 import type { MessageResolver } from "../../../../i18n/messages";
 import { cn } from "../../../../lib/cn";
-import { otherBuildsThemeId } from "../../../awake/theme";
+import { otherBuildsThemeIds } from "../../../awake/theme";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
@@ -350,7 +350,7 @@ export function ThemeAppearanceSection() {
         <View className="flex-row flex-wrap gap-3">
           {MOBILE_THEME_OPTIONS.filter(
             (theme) =>
-              theme.id !== otherBuildsThemeId &&
+              !otherBuildsThemeIds.has(theme.id) &&
               (theme.id !== "material-you" || systemColorsAvailable),
           ).map((theme) => (
             <ThemeCard

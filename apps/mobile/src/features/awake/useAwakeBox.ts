@@ -17,7 +17,10 @@ import { boxWords } from "./boxWords";
 import { awakeBoxAtom, awakeBoxesAtom, chosenBoxAtom, unmetBoxesAtom } from "./boxes";
 
 /** The name of the Awake box behind an environment; null for any other environment. */
-function boxNameOf(catalog: EnvironmentCatalogState, environmentId: EnvironmentId): string | null {
+export function boxNameOf(
+  catalog: EnvironmentCatalogState,
+  environmentId: EnvironmentId,
+): string | null {
   const target = catalog.entries.get(environmentId)?.target;
   return target?._tag === "AwakeBoxConnectionTarget" ? target.box : null;
 }

@@ -187,7 +187,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
   SettingsEnvironments: AWAKE ? msg("Your box") : msg("Environments"),
-  SettingsEnvironmentDetail: msg("Environment"),
+  SettingsEnvironmentDetail: AWAKE ? msg("Your box") : msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
   SettingsSourceControlProvider: msg({
@@ -272,7 +272,7 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsEnvironmentDetail: createNativeStackScreen({
-    screen: SettingsEnvironmentDetailRouteScreen,
+    screen: AWAKE ? AwakeBoxRouteScreen : SettingsEnvironmentDetailRouteScreen,
     linking: "settings/environments/:environmentId",
     options: settingsPage(),
   }),
@@ -439,7 +439,7 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsDiagnostics: createNativeStackScreen({
-    screen: SettingsDiagnosticsRouteScreen,
+    screen: AWAKE ? SettingsAboutRouteScreen : SettingsDiagnosticsRouteScreen,
     linking: "settings/diagnostics",
     options: settingsPage(),
   }),
@@ -895,7 +895,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ...SETTINGS_SCREENS,
     SettingsLegal: createNativeStackScreen({
-      screen: SettingsLegalRouteScreen,
+      screen: AWAKE ? SettingsAboutRouteScreen : SettingsLegalRouteScreen,
       linking: "settings/legal",
       options: modalRoute({ header: "solid" }),
     }),

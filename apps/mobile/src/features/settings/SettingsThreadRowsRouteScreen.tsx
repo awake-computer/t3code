@@ -57,6 +57,7 @@ import {
   type ThreadRowItemContent,
 } from "../threads/thread-list-items";
 import { resolveThreadProviderInstance } from "../threads/thread-provider-instance";
+import { awakeSamples, sampleBranch, sampleProject } from "../awake/sampleRows";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { ThreadRowLayoutLanes } from "./ThreadRowLayoutLanes";
@@ -89,12 +90,11 @@ function useSampleChipContent(): ThreadRowItemContent {
     title,
     titleClassName: "text-base font-t3-medium text-foreground",
     project: {
-      title: "t3code",
-      projectIcon: { kind: "monogram", text: "T3", color: "blue" },
+      ...sampleProject,
       workspaceRoot: null,
       faviconPath: null,
     },
-    branch: "t3/mobile-workflows",
+    branch: sampleBranch,
     isWorktree: true,
     issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
     pr: presentThreadPr(
@@ -103,7 +103,7 @@ function useSampleChipContent(): ThreadRowItemContent {
         title,
         url: "https://example.com/pull/18642",
         baseRef: "main",
-        headRef: "t3/mobile-workflows",
+        headRef: sampleBranch,
         state: "merged",
       },
       null,
@@ -246,13 +246,14 @@ export function SettingsThreadRowsRouteScreen() {
   const showsEnvironments = several ?? connectionList.length > 1;
   const remoteLabel = gt({ context: "sample machine name" })`Studio Mac`;
 
-  const samples = previewThreads({
+  const threads = previewThreads({
     environmentId: SAMPLE_ENVIRONMENT_ID,
     providerInstanceId: previewProviderInstanceId,
     resolve: m,
     now: previewNow,
     random: seed === null ? null : seededPreviewRandom(seed),
   });
+  const samples = awakeSamples(threads);
 
   const swipes = (ready ? preferences.value.threadSwipes : undefined) ?? DEFAULT_THREAD_SWIPES;
   const swipeLabels = {
