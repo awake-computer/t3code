@@ -24,6 +24,7 @@ import * as Option from "effect/Option";
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
+import { adoptAwakeBoxAttachment, awakeBoxHeaders } from "../features/awake/boxRequest";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { resolveOwnedComposerAttachmentFileUri } from "./composerAttachmentFiles";
 import { retainComposerAttachmentFileForPreview } from "./composerAttachmentPreviewRetention";
@@ -239,6 +240,8 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
+    // Awake's gateway takes an upload only with the phone's session and a proof of it.
+    const signed = await awakeBoxHeaders(environmentId, { method: "POST", url }, signal);
     // Native uploads to an origin that stopped accepting connections can hang without rejecting.
     let stallTimer: ReturnType<typeof setTimeout> | undefined;
     const armStallCheck = () => {
@@ -254,7 +257,7 @@ async function uploadFileBytes(
       result = await file.upload(url, {
         httpMethod: "POST",
         uploadType: UploadType.BINARY_CONTENT,
-        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+        headers: { "Content-Type": composerAttachmentWireMimeType(attachment), ...signed },
         signal,
         // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
         onProgress: ({ bytesSent, totalBytes }) => {
@@ -294,6 +297,25 @@ async function uploadFileBytes(
   } finally {
     if (fileUri === undefined && file.exists) file.delete();
   }
+}
+
+async function keepUploadedFile(
+  environmentId: EnvironmentId,
+  attachment: DraftComposerAttachment,
+  attachmentId: string,
+): Promise<void> {
+  const { fileUri } = attachment;
+  if (fileUri === undefined) return;
+  const { Paths } = await import("expo-file-system");
+  await adoptAwakeBoxAttachment(
+    environmentId,
+    {
+      id: attachmentId,
+      name: attachment.name,
+      mimeType: composerAttachmentWireMimeType(attachment),
+    },
+    resolveOwnedComposerAttachmentFileUri(fileUri, Paths.document.uri) ?? fileUri,
+  );
 }
 
 function requireUploadAccess(environmentId: EnvironmentId): void {
@@ -373,7 +395,10 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
         catch: attachmentUploadError,
       }),
   });
-  if (result.status === "uploaded") return result.attachmentId;
+  if (result.status === "uploaded") {
+    yield* Effect.promise(() => keepUploadedFile(environmentId, attachment, result.attachmentId));
+    return result.attachmentId;
+  }
   if (result.attachmentId !== null) {
     yield* Effect.promise(() =>
       releaseCreatedUploadsQuietly(environmentId, [result.attachmentId!]),

@@ -4,6 +4,7 @@ import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
+import { isLocalFileUri } from "./localFileUri";
 import { uuidv4 } from "./uuid";
 
 const ATTACHMENT_DOWNLOAD_DIRECTORY = "t3-attachment-downloads";
@@ -27,7 +28,7 @@ const EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
   "application/pdf": ".pdf",
 };
 
-function downloadFileName(name: string, mimeType?: string): string {
+export function downloadFileName(name: string, mimeType?: string): string {
   const basename = name.split(/[\\/]/).at(-1) ?? "";
   const sanitized = Array.from(basename, (character) => {
     const codePoint = character.codePointAt(0)!;
@@ -202,7 +203,7 @@ export async function openAttachmentInViewer(input: {
   if (input.signal.aborted) return;
   const cached = await createCachedAttachmentFile(input.attachment);
   try {
-    if (/^(file|content):/.test(input.uri)) {
+    if (isLocalFileUri(input.uri)) {
       await new File(input.uri).copy(cached.file);
     } else {
       await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
@@ -257,6 +258,8 @@ export async function downloadAttachmentForPreview(input: {
           );
         await cached.file.write(Uint8Array.from(bytes));
       }
+    } else if (isLocalFileUri(input.url)) {
+      await new File(input.url).copy(cached.file);
     } else {
       await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
     }

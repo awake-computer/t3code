@@ -59,6 +59,7 @@ import {
   writeGeneratedAttachmentFile,
 } from "../../lib/attachmentDownload";
 import { attachmentDocumentPresentation } from "../../lib/attachmentDocumentPresentation";
+import { isLocalFileUri } from "../../lib/localFileUri";
 import {
   createComposerFileAttachment,
   removePersistedComposerAttachmentFile,
@@ -250,6 +251,12 @@ function useZipArchive(input: {
         return openArchive(await file.arrayBuffer(), abort.signal);
       }
       downloadUrl = (await refresh()) ?? uri;
+      if (isLocalFileUri(downloadUrl)) {
+        const file = new File(downloadUrl);
+        if (file.size > limit)
+          throw new ZipFailureError({ failure: { ...TOO_LARGE, sizeBytes: file.size } });
+        return openArchive(await file.arrayBuffer(), abort.signal);
+      }
       const response = await fetch(downloadUrl, { signal: abort.signal });
       const headerSize = filePreviewResponseSize(response);
       if (response.status === 413 || (headerSize ?? 0) > limit) {

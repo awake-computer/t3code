@@ -28,10 +28,9 @@ import { useEffect, useRef, useState } from "react";
 import type { FileBackedComposerAttachment } from "./composerImages";
 import { localAttachmentPreviewAtom, localAttachmentPreviewState } from "./localAttachmentPreview";
 import { downloadAndShareAttachment, shareLocalAttachment } from "./attachmentDownload";
+import { isLocalFileUri } from "./localFileUri";
 import { refreshAssetUrl, useFreshAssetUrl, useRefreshAssetUrl } from "../state/assets";
 import { attachmentDocumentPresentation } from "./attachmentDocumentPresentation";
-
-const isLocalUri = (uri: string) => /^(file|content):/.test(uri);
 
 /** Signed asset URLs live for an hour; treat anything older than this as worth re-minting. */
 const STALE_URL_MS = 5 * 60_000;
@@ -46,10 +45,11 @@ interface AttachmentTextKey {
   readonly revision: number;
 }
 
+const readLocalText = (uri: string, signal: AbortSignal) =>
+  readFilePreviewResponse({ ok: true, body: new File(uri).readableStream() }, signal);
+
 async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
-  if (isLocalUri(key.uri)) {
-    return readFilePreviewResponse({ ok: true, body: new File(key.uri).readableStream() }, signal);
-  }
+  if (isLocalFileUri(key.uri)) return readLocalText(key.uri, signal);
   // Reauthorize before source reads; the opening URL may have expired.
   let target = key.uri;
   if (key.authorizedAt === null || Date.now() - key.authorizedAt > STALE_URL_MS) {
@@ -60,6 +60,7 @@ async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
     if (!refreshed) throw translatableError(msg("Reconnect to this environment and try again."));
     target = refreshed;
   }
+  if (isLocalFileUri(target)) return readLocalText(target, signal);
   const response = await fetch(target, {
     signal,
     headers: {
@@ -186,7 +187,7 @@ export function useAttachmentDocument(input: {
       signal: controller.signal,
     };
     const result = await settlePromise(async () => {
-      if (isLocalUri(uri)) await shareLocalAttachment({ ...request, uri });
+      if (isLocalFileUri(uri)) await shareLocalAttachment({ ...request, uri });
       else await downloadAndShareAttachment({ ...request, url: (await refresh()) ?? uri });
     });
     if (shareController.current === controller) shareController.current = null;

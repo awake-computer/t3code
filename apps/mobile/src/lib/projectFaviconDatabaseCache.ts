@@ -5,9 +5,11 @@ import {
   PROJECT_FAVICON_THUMBNAIL_SIZE,
   type ProjectFaviconEntry,
 } from "@t3tools/client-runtime/project-favicon-cache";
+import { mediaMimeType } from "@t3tools/shared/mediaPreview";
 import * as Effect from "effect/Effect";
 
 import * as MobileDatabase from "../persistence/mobile-database";
+import { isLocalFileUri } from "./localFileUri";
 
 const CACHE_KIND = "project-favicon";
 const CACHE_SCHEMA_VERSION = 1;
@@ -69,6 +71,15 @@ export async function downscaleProjectFavicon(
   throw new Error("Project icon thumbnail exceeds the cache limit.");
 }
 
+const loadFromServer = createProjectFaviconImageLoader({ downscale: downscaleProjectFavicon });
+
+/** The icon's data URL. React Native's fetch reads no `file:` address on Android. */
+const loadProjectFavicon = async (url: string, signal: AbortSignal) => {
+  if (!isLocalFileUri(url)) return loadFromServer(url, signal);
+  // An SVG icon is drawn from its own address, as one from a server is.
+  return mediaMimeType(url) === "image/svg+xml" ? null : downscaleProjectFavicon({ url }, signal);
+};
+
 export const projectFaviconDatabaseCache = createSharedProjectFaviconCache({
   storage: {
     list: () =>
@@ -98,5 +109,5 @@ export const projectFaviconDatabaseCache = createSharedProjectFaviconCache({
     remove: (key, entry) =>
       runDatabase((database) => database.removeCache(entry.environmentId, CACHE_KIND, key)),
   },
-  load: createProjectFaviconImageLoader({ downscale: downscaleProjectFavicon }),
+  load: loadProjectFavicon,
 });

@@ -56,10 +56,25 @@ export class AwakeBoxSessions extends Context.Service<
     readonly describe: (
       box: string,
     ) => Effect.Effect<ExecutionEnvironmentDescriptor, ConnectionAttemptError>;
+    /**
+     * The headers a plain request to the box needs, one an upload or a download makes outside T3's
+     * HTTP client: the session and a proof of this request alone, so each request asks for its own.
+     * A URL anywhere but the box's chat origin gets none and fails, so no session leaves for it.
+     */
+    readonly sign: (
+      box: string,
+      request: { readonly method: "GET" | "POST"; readonly url: string },
+    ) => Effect.Effect<AwakeBoxHeaders, ConnectionAttemptError>;
     /** Drops every session, as signing out does. */
     readonly forget: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/connection/awakeBox/AwakeBoxSessions") {}
+
+/** A request's session and proof, as Awake's gateway takes them. */
+export interface AwakeBoxHeaders {
+  readonly authorization: string;
+  readonly dpop: string;
+}
 
 const NATIVE_SESSION_PATH = "/__awake/native/session";
 const SOCKET_PATH = "/ws";
@@ -309,6 +324,19 @@ export const make = Effect.gen(function* () {
         accessToken: current.session,
         expiresAtEpochMs: current.expiresAtEpochMs,
       });
+    }),
+    sign: Effect.fn("clientRuntime.awake.box.sign")(function* (box, request) {
+      const current = yield* session(box, DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS);
+      const url = URL.canParse(request.url) ? new URL(request.url) : null;
+      if (url === null || url.origin !== current.origin) return yield* invalidEntryError();
+      const dpop = yield* signer
+        .createProof({
+          method: request.method,
+          url: awakeProofUrl(current.origin, url.pathname),
+          accessToken: current.session,
+        })
+        .pipe(Effect.mapError(proofError));
+      return { authorization: `DPoP ${current.session}`, dpop };
     }),
     describe: Effect.fn("clientRuntime.awake.box.describe")(function* (box) {
       return yield* readDescriptor(box, yield* session(box, DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS));

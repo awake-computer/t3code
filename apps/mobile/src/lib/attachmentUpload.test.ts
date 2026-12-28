@@ -21,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   writeFile: vi.fn(),
   deleteFile: vi.fn(),
   readBase64: vi.fn(),
+  boxHeaders: vi.fn(),
+  adopt: vi.fn(),
   // Verification and minting run as Effects; tests steer them with the settled results above.
   settledEffect: (
     Effect: typeof import("effect/Effect"),
@@ -81,6 +83,11 @@ vi.mock("../state/session", () => ({
   environmentSession: {
     preparedConnectionValueAtom: () => mocks.preparedConnection,
   },
+}));
+
+vi.mock("../features/awake/boxRequest", () => ({
+  awakeBoxHeaders: mocks.boxHeaders,
+  adoptAwakeBoxAttachment: mocks.adopt,
 }));
 
 // Cuts the expo-crypto -> react-native import chain out of the test graph.
@@ -213,6 +220,10 @@ describe("prepareTurnAttachments", () => {
     mocks.deleteFile.mockReset();
     mocks.readBase64.mockReset();
     mocks.readBase64.mockResolvedValue("YWJj");
+    mocks.boxHeaders.mockReset();
+    mocks.boxHeaders.mockResolvedValue({});
+    mocks.adopt.mockReset();
+    mocks.adopt.mockResolvedValue(undefined);
     mocks.readAtom.mockReturnValue(Option.some({ httpBaseUrl: "https://environment.example/" }));
     mocks.runAtomCommand.mockImplementation(async (_registry: unknown, command: unknown) =>
       command === mocks.createUploadUrl
@@ -352,6 +363,38 @@ describe("prepareTurnAttachments", () => {
         uploadedAttachmentId: MINTED_ID,
         uploadEnvironmentId: environmentId,
       });
+    }),
+  );
+
+  it.effect("signs an upload to an Awake box, and keeps the uploaded file for its thread", () =>
+    Effect.gen(function* () {
+      const signed = { authorization: "DPoP session", dpop: "proof" };
+      mocks.boxHeaders.mockResolvedValue(signed);
+      yield* prepare({ environmentId, attachments: [file] });
+      const url = "https://environment.example/api/attachments/upload/signed";
+      expect(mocks.boxHeaders).toHaveBeenCalledExactlyOnceWith(
+        environmentId,
+        { method: "POST", url },
+        expect.any(AbortSignal),
+      );
+      expect(mocks.upload).toHaveBeenCalledExactlyOnceWith(
+        file.fileUri,
+        url,
+        expect.objectContaining({ headers: { "Content-Type": "application/pdf", ...signed } }),
+      );
+      expect(mocks.adopt).toHaveBeenCalledExactlyOnceWith(
+        environmentId,
+        { id: MINTED_ID, name: "report.pdf", mimeType: "application/pdf" },
+        file.fileUri,
+      );
+    }),
+  );
+
+  it.effect("keeps no copy of a file the box refused", () =>
+    Effect.gen(function* () {
+      mocks.upload.mockResolvedValue({ status: 403, body: "", headers: {} });
+      yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+      expect(mocks.adopt).not.toHaveBeenCalled();
     }),
   );
 

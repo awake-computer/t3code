@@ -93,6 +93,10 @@ vi.mock("expo-file-system", () => {
     UploadType: { BINARY_CONTENT: 0 },
   };
 });
+vi.mock("../features/awake/boxRequest", () => ({
+  awakeBoxHeaders: async () => ({}),
+  adoptAwakeBoxAttachment: async () => {},
+}));
 vi.mock("../lib/uuid", () => ({
   uuidv4: () => `upload-${++native.nextUuid}`,
 }));

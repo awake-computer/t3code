@@ -1,7 +1,9 @@
 import {
+  type AssetResource,
   EnvironmentId,
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_VERSION,
+  ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import type * as Context from "effect/Context";
@@ -9,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -18,13 +21,28 @@ import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import type * as RpcSession from "../rpc/session.ts";
 import * as AwakeBox from "./awakeBox.ts";
+import {
+  type AwakeBoxFile,
+  AwakeBoxFileError,
+  AwakeBoxFiles,
+  awakeBoxAttachment,
+  keepAwakeBoxFile,
+} from "./awakeBoxFiles.ts";
 import { awakeBoxRegistrations } from "./awakeBoxSource.ts";
 import * as AwakeConsole from "./awakeConsole.ts";
 import { AwakeBoxConnectionTarget } from "./awakeBoxTarget.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  type ConnectionTarget,
+  type PreparedConnection,
+  PrimaryConnectionTarget,
+} from "./model.ts";
 import * as ConnectionResolver from "./resolver.ts";
+import * as EnvironmentSupervisor from "./supervisor.ts";
 
 const CONSOLE = "https://app.awake.test";
 const CHAT = "https://chat-quiet-fox.cell.awake-usercontent.test";
@@ -300,6 +318,27 @@ describe("AwakeBoxSessions", () => {
     }).pipe(Effect.provide(layers(httpClient)));
   });
 
+  it.effect("signs one request to the box, and none to any other origin", () => {
+    const { httpClient } = world();
+    return Effect.gen(function* () {
+      const sessions = yield* AwakeBox.AwakeBoxSessions;
+      // The proof names the path alone: the gateway checks no query.
+      expect(
+        yield* sessions.sign(BOX, {
+          method: "POST",
+          url: `${CHAT}/api/attachments/upload/token?at=1`,
+        }),
+      ).toEqual({
+        authorization: "DPoP native-1",
+        dpop: `proof POST ${CHAT}/api/attachments/upload/token native-1`,
+      });
+      for (const url of ["https://elsewhere.test/api/assets/t/a.png", "/api/assets/t/a.png"]) {
+        const refused = yield* Effect.flip(sessions.sign(BOX, { method: "GET", url }));
+        expect(refused._tag).toBe("ConnectionBlockedError");
+      }
+    }).pipe(Effect.provide(layers(httpClient)));
+  });
+
   it.effect("keeps a session while it lasts, and enters again near its end or once refused", () => {
     const { sent, httpClient } = world();
     const doors = () => sent.filter((s) => s.url.endsWith("/__awake/native/session")).length;
@@ -571,4 +610,148 @@ describe("the member's boxes as T3 Code's environments", () => {
       expect(listings).toEqual([[]]);
     }).pipe(Effect.provide(layers(httpClient, { token: null })));
   });
+});
+
+const threadId = ThreadId.make("thread-1");
+const asset = { relativeUrl: "/api/assets/signed/photo%20one.png", expiresAt: 1 };
+
+const keep = Effect.fn("test.keep")(function* (
+  resource: AssetResource,
+  answer: Parameters<typeof keepAwakeBoxFile>[1] = asset,
+  options: { readonly target?: ConnectionTarget; readonly fail?: boolean } = {},
+) {
+  const kept: Array<AwakeBoxFile & { readonly headers: unknown }> = [];
+  const environment = options.target ?? target;
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target: environment,
+    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+    session: yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none()),
+    prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+      Option.some({
+        environmentId: environment.environmentId,
+        label: "Ada's box",
+        httpBaseUrl: CHAT,
+        socketUrl: `${CHAT}/ws`,
+        httpAuthorization: null,
+        target: environment,
+      }),
+    ),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
+  } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+  const result = yield* keepAwakeBoxFile(resource, answer).pipe(
+    Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    Effect.provideService(
+      AwakeBoxFiles,
+      AwakeBoxFiles.of({
+        keep: (file, headers) =>
+          Effect.gen(function* () {
+            if (options.fail)
+              return yield* new AwakeBoxFileError({ cause: "response has status 403" });
+            kept.push({ ...file, headers: yield* headers });
+            return "file:///cache/awake-box-files/1/photo_one.png";
+          }),
+        adopt: () => Effect.void,
+      }),
+    ),
+    Effect.provide(layers(world().httpClient)),
+    Effect.exit,
+  );
+  return { result, kept };
+});
+
+describe("keepAwakeBoxFile", () => {
+  it.effect("loads a box's file with a proof of its own and answers with the phone's copy", () =>
+    Effect.gen(function* () {
+      const { result, kept } = yield* keep({
+        _tag: "attachment",
+        attachmentId: "photo-1",
+        fileName: "photo one.png",
+        mimeType: "image/png",
+      });
+      expect(result).toMatchObject({
+        _tag: "Success",
+        value: { relativeUrl: "file:///cache/awake-box-files/1/photo_one.png", expiresAt: 1 },
+      });
+      const url = `${CHAT}/api/assets/signed/photo%20one.png`;
+      expect(kept).toEqual([
+        {
+          ...awakeBoxAttachment(BOX, "photo-1"),
+          name: "photo one.png",
+          mimeType: "image/png",
+          url,
+          headers: { authorization: "DPoP native-1", dpop: `proof GET ${url} native-1` },
+        },
+      ]);
+    }),
+  );
+
+  it.effect("knows an attachment by its ID, and any other file by its revision", () =>
+    Effect.gen(function* () {
+      // The check before a send asks by the ID alone.
+      const bare = yield* keep({ _tag: "attachment", attachmentId: "photo-1" });
+      const shown = yield* keep({
+        _tag: "attachment",
+        attachmentId: "photo-1",
+        fileName: "photo one.png",
+        disposition: "inline",
+      });
+      expect(bare.kept[0]?.key).toBe(shown.kept[0]?.key);
+      expect(bare.kept[0]?.revision).toBe(shown.kept[0]?.revision);
+
+      const file = { _tag: "media-file", threadId, path: "/home/ada/a.png" } as const;
+      const dated = yield* keep(file, { ...asset, fileRevision: "7" });
+      expect(dated.kept[0]?.revision).toBe("7");
+      const undated = yield* keep(file);
+      expect(undated.kept[0]?.revision).toBeUndefined();
+    }),
+  );
+
+  it.effect("leaves a page at its address, and a page sent as a download as a file", () =>
+    Effect.gen(function* () {
+      const page = { relativeUrl: "/api/assets/signed/report.html", expiresAt: 1 };
+      const path = "/home/ada/report.html";
+      const shown = yield* keep({ _tag: "workspace-file", threadId, path }, page);
+      expect(shown.result).toMatchObject({ value: page });
+      const render = yield* keep(
+        { _tag: "attachment", attachmentId: "render-1", mimeType: "text/html" },
+        asset,
+      );
+      expect(render.result).toMatchObject({ value: asset });
+      expect([...shown.kept, ...render.kept]).toEqual([]);
+      const saved = yield* keep(
+        { _tag: "media-file", threadId, path, disposition: "attachment" },
+        page,
+      );
+      expect(saved.kept).toHaveLength(1);
+    }),
+  );
+
+  it.effect("leaves every other environment's address as it came", () =>
+    Effect.gen(function* () {
+      const host = new PrimaryConnectionTarget({
+        environmentId: descriptor.environmentId,
+        label: "A host",
+        httpBaseUrl: CHAT,
+        wsBaseUrl: "wss://chat.test",
+      });
+      const { result, kept } = yield* keep({ _tag: "attachment", attachmentId: "a" }, asset, {
+        target: host,
+      });
+      expect(result).toMatchObject({ value: asset });
+      expect(kept).toEqual([]);
+    }),
+  );
+
+  it.effect("says a file couldn't be loaded, never the box's address", () =>
+    Effect.gen(function* () {
+      const { result } = yield* keep({ _tag: "attachment", attachmentId: "a" }, asset, {
+        fail: true,
+      });
+      expect(result._tag).toBe("Failure");
+      expect(String(result)).toContain("could not be loaded from the box");
+      expect(String(result)).not.toContain("signed");
+    }),
+  );
 });

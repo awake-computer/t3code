@@ -1,4 +1,9 @@
-import { AwakeBox, AwakeConsole, awakeBoxRegistrations } from "@t3tools/client-runtime/connection";
+import {
+  AwakeBox,
+  AwakeBoxFiles,
+  AwakeConsole,
+  awakeBoxRegistrations,
+} from "@t3tools/client-runtime/connection";
 import { PlatformConnectionSource } from "@t3tools/client-runtime/platform";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,6 +13,7 @@ import * as Stream from "effect/Stream";
 import { AppState } from "react-native";
 
 import { appAtomRegistry } from "../../state/atom-registry";
+import { makeBoxFiles } from "./boxFiles";
 import type { AwakeAppConfig } from "./config";
 import { awakeSessionAtom, awakeSessionToken, forgetAwakeSession } from "./session";
 
@@ -41,9 +47,13 @@ const appActive = Stream.callback<void>((queue) =>
 
 /**
  * Awake's part of the connection platform (FDD-0074 §6.4): the member's session with Awake's
- * console, the boxes' sessions at Awake's gateway, and the boxes as the platform's environments.
+ * console, the boxes' sessions at Awake's gateway, the files of theirs it shows, and the boxes as
+ * the platform's environments.
  */
-export const layer = (config: AwakeAppConfig) => {
+export const layer = (config: AwakeAppConfig) =>
+  Layer.unwrap(Effect.sync(() => layerWith(config, makeBoxFiles())));
+
+const layerWith = (config: AwakeAppConfig, boxFiles: ReturnType<typeof makeBoxFiles>) => {
   const session = Layer.succeed(
     AwakeConsole.AwakeConsoleSession,
     AwakeConsole.AwakeConsoleSession.of({
@@ -65,10 +75,12 @@ export const layer = (config: AwakeAppConfig) => {
         AwakeConsole.AwakeConsole | AwakeBox.AwakeBoxSessions
       >();
       const boxes = yield* AwakeBox.AwakeBoxSessions;
-      // Signing out drops every box's session at the gateway with it.
+      // Signing out drops every box's session at the gateway with it, and the files it loaded.
       yield* sessionChanges.pipe(
         Stream.runForEach(() =>
-          appAtomRegistry.get(awakeSessionAtom) === null ? boxes.forget : Effect.void,
+          appAtomRegistry.get(awakeSessionAtom) === null
+            ? Effect.andThen(boxes.forget, Effect.sync(boxFiles.clear))
+            : Effect.void,
         ),
         Effect.forkScoped,
       );
@@ -80,5 +92,8 @@ export const layer = (config: AwakeAppConfig) => {
       });
     }),
   );
-  return source.pipe(Layer.provideMerge(sessions));
+  return source.pipe(
+    Layer.provideMerge(sessions),
+    Layer.merge(Layer.succeed(AwakeBoxFiles.AwakeBoxFiles, boxFiles.service)),
+  );
 };

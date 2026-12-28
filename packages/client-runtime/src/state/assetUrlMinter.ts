@@ -4,12 +4,17 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Semaphore from "effect/Semaphore";
 
+import { keepAwakeBoxFile } from "../connection/awakeBoxFiles.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { request } from "../rpc/client.ts";
 
 export const ASSET_URL_MAX_IN_FLIGHT = 6;
 
-const requestAssetUrl = (input: AssetCreateUrlInput) => request(WS_METHODS.assetsCreateUrl, input);
+// Awake's build loads a box's file itself (FDD-0074 §6.4); everywhere else the answer is as it came.
+const requestAssetUrl = (input: AssetCreateUrlInput) =>
+  request(WS_METHODS.assetsCreateUrl, input).pipe(
+    Effect.flatMap((asset) => keepAwakeBoxFile(input.resource, asset)),
+  );
 
 export function resolveAssetUrl(httpBaseUrl: string, relativeUrl: string): string | null {
   try {

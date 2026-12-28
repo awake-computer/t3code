@@ -11,6 +11,7 @@ import { LoadingStrip } from "../../components/ui/LoadingStrip";
 import { PdfPreview } from "../../components/PdfPreview";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { useHardwareBack } from "../../lib/backHandler";
+import { isLocalFileUri } from "../../lib/localFileUri";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { isPdfPreviewUri } from "../../lib/pdfPreview";
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
@@ -70,6 +71,9 @@ function DocumentWebPreview(props: { readonly uri: string }) {
       <View className="flex-1" style={linkedPdf ? { display: "none" } : undefined}>
         <WebView
           source={{ uri: props.uri }}
+          // A file on this phone has no server's policy to hold its scripts, so none run.
+          javaScriptEnabled={!isLocalFileUri(props.uri)}
+          allowFileAccess={isLocalFileUri(props.uri)}
           // react-native-webview defaults to "never", which starts the page under the header.
           contentInsetAdjustmentBehavior="automatic"
           decelerationRate={webViewDecelerationRate}

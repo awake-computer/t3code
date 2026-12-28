@@ -4,7 +4,10 @@ import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 type ShouldStartLoad = (request: { url: string; isTopFrame?: boolean }) => boolean;
 
-const webView = vi.hoisted(() => ({ shouldStartLoad: null as ShouldStartLoad | null }));
+const webView = vi.hoisted(() => ({
+  shouldStartLoad: null as ShouldStartLoad | null,
+  javaScriptEnabled: undefined as boolean | undefined,
+}));
 const openURL = vi.hoisted(() => vi.fn(async () => {}));
 
 vi.mock("react-native", () => {
@@ -17,8 +20,12 @@ vi.mock("react-native", () => {
   };
 });
 vi.mock("react-native-webview", () => ({
-  WebView: (props: { readonly onShouldStartLoadWithRequest: ShouldStartLoad }) => {
+  WebView: (props: {
+    readonly onShouldStartLoadWithRequest: ShouldStartLoad;
+    readonly javaScriptEnabled: boolean;
+  }) => {
     webView.shouldStartLoad = props.onShouldStartLoadWithRequest;
+    webView.javaScriptEnabled = props.javaScriptEnabled;
     return null;
   },
 }));
@@ -59,4 +66,17 @@ it("hands top-frame links to other sites to the system browser", async () => {
   expect(shouldStartLoad({ url: sameServer, isTopFrame: true })).toBe(true);
   expect(shouldStartLoad({ url: `${documentUri}#bottom`, isTopFrame: true })).toBe(true);
   expect(openURL).not.toHaveBeenCalled();
+});
+
+it("runs scripts from a server's address, and none from a file on the phone", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const root = createRoot(document.createElement("div"));
+  onTestFinished(() => {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  });
+  act(() => root.render(<WorkspaceFileWebPreview uri="https://host.test/api/assets/t/a.svg" />));
+  expect(webView.javaScriptEnabled).toBe(true);
+  act(() => root.render(<WorkspaceFileWebPreview uri="file:///cache/awake-box-files/1/a.svg" />));
+  expect(webView.javaScriptEnabled).toBe(false);
 });

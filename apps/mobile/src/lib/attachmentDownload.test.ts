@@ -161,6 +161,18 @@ describe("attachment preview files", () => {
     expect(mocks.deleted).toHaveBeenCalledTimes(1);
   });
 
+  // Awake's build gives a box's file as one on the phone, which iOS can't download.
+  it("copies a file that is already on the phone", async () => {
+    const url = "file:///cache/awake-box-files/1/report.pdf";
+    const file = await downloadAttachmentForPreview({
+      url,
+      attachment: input.attachment,
+      signal: new AbortController().signal,
+    });
+    expect(mocks.copy).toHaveBeenCalledWith(url, file?.uri);
+    expect(mocks.download).not.toHaveBeenCalled();
+  });
+
   it("copies a local original before sharing without downloading or deleting the source", async () => {
     const uri = "file:///documents/draft/report.pdf";
     await shareLocalAttachment({
