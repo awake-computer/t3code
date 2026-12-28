@@ -70,17 +70,25 @@ const DROPPED_REQUEST_HEADERS = new Set([
   "x-forwarded-proto",
 ]);
 
+const isPageHeader = (name: string) =>
+  name === "origin" || name === "referer" || name.startsWith("sec-fetch-");
+
 const isWebSocketUpgrade = (request: HttpServerRequest.HttpServerRequest) =>
   request.headers.upgrade?.toLowerCase() === "websocket";
 
-const forwardHeaders = (request: HttpServerRequest.HttpServerRequest, origin: string) => {
+const forwardHeaders = (
+  request: HttpServerRequest.HttpServerRequest,
+  origin: string,
+  dropsPageHeaders: boolean,
+) => {
   const headers: Record<string, string> = {};
   for (const [name, value] of Object.entries(request.headers)) {
     if (DROPPED_REQUEST_HEADERS.has(name) || value === undefined) continue;
+    if (dropsPageHeaders && isPageHeader(name)) continue;
     headers[name] = value;
   }
   // serve-emu refuses mutations whose Origin differs from the request origin.
-  if (request.headers.origin !== undefined) headers.origin = origin;
+  if (request.headers.origin !== undefined && !dropsPageHeaders) headers.origin = origin;
   return headers;
 };
 
@@ -141,6 +149,7 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
   upstreamUrl: string,
   invalidated: Effect.Effect<void>,
   extraHeaders: Readonly<Record<string, string>> = {},
+  dropsPageHeaders = false,
 ) {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const method = request.method;
@@ -149,7 +158,7 @@ const proxyHttp = Effect.fn("DeviceHubProxy.proxyHttp")(function* (
   }
   const upstreamRequest = HttpClientRequest.make(method)(upstreamUrl).pipe(
     HttpClientRequest.setHeaders({
-      ...forwardHeaders(request, new URL(upstreamUrl).origin),
+      ...forwardHeaders(request, new URL(upstreamUrl).origin, dropsPageHeaders),
       ...extraHeaders,
     }),
     method === "GET" || method === "HEAD"
@@ -267,7 +276,13 @@ const handler = Effect.gen(function* () {
       invalidated.pipe(Effect.as(HttpServerResponse.empty())),
     );
   }
-  return yield* proxyHttp(request, upstreamUrl, invalidated, upstreamHeaders);
+  return yield* proxyHttp(
+    request,
+    upstreamUrl,
+    invalidated,
+    upstreamHeaders,
+    ready.dropsPageHeaders,
+  );
 });
 
 export const layer = HttpRouter.add("*", `${DeviceService.DEVICE_HUB_ROUTE_PREFIX}/*`, handler);

@@ -18,6 +18,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { loadUndici } from "../outboundHttp.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -181,4 +182,52 @@ it.live("closes an upstream socket that is still connecting without an unhandled
     yield* Fiber.interrupt(reading);
     yield* Effect.promise(() => abandoned);
   }),
+);
+
+it.live("dials an upstream socket through the machine's proxy, by name", () =>
+  Effect.gen(function* () {
+    const asked = Promise.withResolvers<string>();
+    // Records what the socket asks for and hangs up: the name resolves nowhere, so only a proxy sees it.
+    const proxy = yield* Effect.acquireRelease(
+      Effect.promise(
+        () =>
+          new Promise<NodeNet.Server>((resolve) => {
+            const server = NodeNet.createServer((socket) => {
+              socket.on("error", () => undefined);
+              socket.once("data", (data) => {
+                asked.resolve(data.toString("latin1").split("\r\n")[0]!);
+                socket.destroy();
+              });
+            });
+            server.listen(0, "127.0.0.1", () => resolve(server));
+          }),
+      ),
+      (server) =>
+        Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
+    );
+    const address = proxy.address();
+    if (typeof address !== "object" || !address) throw new Error("Missing proxy port");
+    const undici = loadUndici();
+    // What NODE_USE_ENV_PROXY installs at startup, with the proxy named here.
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        const before = undici.getGlobalDispatcher();
+        undici.setGlobalDispatcher(
+          new undici.EnvHttpProxyAgent({
+            httpsProxy: `http://127.0.0.1:${address.port}`,
+            noProxy: "",
+          }),
+        );
+        return before;
+      }),
+      (before) => Effect.sync(() => undici.setGlobalDispatcher(before)),
+    );
+    const upstream = yield* Socket.makeWebSocket("wss://pool.example.invalid/v1/leases/a/input", {
+      headers: { authorization: "Bearer test" },
+    }).pipe(Effect.provide(DeviceHubProxy.upstreamWebSocketConstructor));
+    yield* Effect.scoped(Effect.flatMap(upstream.reader, ({ pull }) => pull)).pipe(Effect.ignore);
+    expect(yield* Effect.promise(() => asked.promise)).toBe(
+      "CONNECT pool.example.invalid:443 HTTP/1.1",
+    );
+  }).pipe(Effect.scoped),
 );

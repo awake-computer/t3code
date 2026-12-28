@@ -36,6 +36,7 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import { writeAgentDeviceConfig } from "./AgentDeviceTarget.ts";
+import { leaseStateRoot } from "./awakeLeaseDirectory.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 
 const CATALOG_TTL_MS = 60_000;
@@ -258,7 +259,8 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
   const hostId = config.id;
   const gateway = config.gatewayUrl.replace(/\/$/, "");
   const agentDeviceUrl = `${gateway}/v1/agent-device`;
-  const hostDir = path.join(server.stateDir, "device", "simlock", hostId);
+  const stateRoot = leaseStateRoot(server.stateDir, environment, path);
+  const hostDir = path.join(stateRoot, "device", "simlock", hostId);
   const leases = new Map<string, Lease>();
   let starting = 0;
   // Bumped by every stop, so an open that finishes after one returns its lease instead of keeping it.
@@ -567,7 +569,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
     const dir = path.join(hostDir, suffix);
     const configPath = path.join(dir, "agent-device.json");
     const agentToken = yield* currentToken;
-    yield* writeAgentDeviceConfig(server.stateDir, configPath, {
+    yield* writeAgentDeviceConfig(stateRoot, configPath, {
       baseUrl: agentDeviceUrl,
       token: agentToken,
       stateDir: dir,
@@ -753,6 +755,7 @@ export const make = Effect.fn("SimlockDeviceHost.make")(function* (
       hub: { origin: gateway },
       devices,
       upstream,
+      dropsPageHeaders: true,
       // Simlock relays only simctl, adb, and devicectl, and only to a lease's owner.
       run: () =>
         Effect.succeed({

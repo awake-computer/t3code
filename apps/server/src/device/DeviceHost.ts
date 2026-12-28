@@ -180,6 +180,11 @@ export interface DeviceHostReady {
     hubPath: string,
     search: URLSearchParams,
   ) => Effect.Effect<HubUpstream | null>;
+  /**
+   * Set by hosts whose `upstream` takes the server's own token: the page's Origin, Referer and
+   * Sec-Fetch headers stay behind, so nothing on the way takes the request for the page's.
+   */
+  readonly dropsPageHeaders?: boolean;
 }
 
 export interface DeviceHostAgentReady extends DeviceHostReady {

@@ -288,6 +288,7 @@ describe("Simlock device host", () => {
         headers: { authorization: "Bearer agent-token" },
         protocols: [],
       });
+      expect(ready.dropsPageHeaders).toBe(true);
       expect(
         yield* ready.upstream!("/vendor/serve-sim/helper/lease-1/config", new URLSearchParams()),
       ).toBeNull();
