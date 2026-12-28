@@ -23,6 +23,7 @@ import {
   decodeClaudeProfileAdapter,
 } from "./ClaudeModelManifest.ts";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
+import { awakeBuild } from "../config.ts";
 import { BUNDLED_MODEL_MANIFEST, resolveProviderCatalog } from "./ModelManifest.ts";
 
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
@@ -385,10 +386,18 @@ const HOMEBREW_STABLE_CASK_UPDATE_COMMAND = "brew upgrade --cask claude-code";
 const HOMEBREW_LATEST_CASK_SWITCH_COMMAND =
   "brew uninstall --cask claude-code && brew install --cask claude-code@latest";
 
+/** In a box Awake brings the newer Claude Code, so there is nothing there for the user to upgrade. */
+const AWAKE_BRINGS_IT =
+  "It appears in the model picker once Awake updates Claude Code in your box.";
+
 export function formatClaudeVersionUpgradeMessage(
   catalog: ClaudeModelCatalog,
   version: string | null,
-  channel?: { readonly latestVersion: string | null; readonly updateCommand: string | null },
+  channel?: {
+    readonly latestVersion: string | null;
+    readonly updateCommand: string | null;
+    readonly canUpdate?: boolean;
+  },
 ): string | undefined {
   const unavailable = catalog.models
     .filter(
@@ -402,6 +411,10 @@ export function formatClaudeVersionUpgradeMessage(
   if (!unavailable?.compatibility.minVersion) return undefined;
   const versionLabel = version ? `v${version}` : "the installed version";
   const minVersion = unavailable.compatibility.minVersion;
+  // A copy that can update itself is one the user put there, so it is still theirs to upgrade.
+  if (awakeBuild && channel?.canUpdate !== true) {
+    return `${unavailable.model.name} needs Claude Code v${minVersion} or newer. ${AWAKE_BRINGS_IT}`;
+  }
   const latestVersion = channel?.latestVersion;
   if (latestVersion && compareSemverVersions(latestVersion, minVersion) < 0) {
     const tooOld = `Claude Code ${versionLabel} is too old for ${unavailable.model.name}, which needs v${minVersion} or newer`;
@@ -419,11 +432,23 @@ export function scopeClaudeUpgradeMessageToChannel<
     readonly message?: string | undefined;
     readonly version: string | null;
     readonly versionAdvisory?:
-      | { readonly latestVersion: string | null; readonly updateCommand: string | null }
+      | {
+          readonly latestVersion: string | null;
+          readonly updateCommand: string | null;
+          readonly canUpdate?: boolean;
+        }
       | undefined;
   },
 >(catalog: ClaudeModelCatalog, provider: P): P {
   const channel = provider.versionAdvisory;
+  if (awakeBuild) {
+    // By how the message ends, since the catalog may have changed since the check that worded it.
+    if (!provider.message?.endsWith(AWAKE_BRINGS_IT)) return provider;
+    return {
+      ...provider,
+      message: formatClaudeVersionUpgradeMessage(catalog, provider.version, channel),
+    };
+  }
   if (
     !channel?.latestVersion ||
     provider.message === undefined ||

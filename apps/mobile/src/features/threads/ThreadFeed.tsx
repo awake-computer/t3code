@@ -411,6 +411,7 @@ import {
 } from "./threadFeedEndFollow";
 import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
+import { awakeConfig } from "../awake/appConfig";
 import { threadWebLink } from "../awake/threadLink";
 
 // iOS interactive dismissal starts only once the finger reaches the keyboard, below the floating
@@ -537,6 +538,8 @@ function UserMessageCopyButton(props: {
   );
   const linkText = replaceComposerContextReferences(props.text, (reference) => reference.label);
   if (
+    // A prompt's link is T3's hosted app's, which would get a box's words, so Awake offers none.
+    awakeConfig !== null ||
     linkText.length > PROMPT_LINK_MAX_PROMPT_LENGTH ||
     sanitizeLinkedPrompt(linkText).text.length === 0
   ) {

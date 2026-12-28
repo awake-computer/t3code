@@ -19,6 +19,7 @@ import {
   sanitizeLinkedPrompt,
 } from "@t3tools/shared/promptLinks";
 
+import { IS_AWAKE_BRAND } from "~/branding";
 import { type ComposerThreadTarget, useComposerDraftStore } from "~/composerDraftStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { configuredHostedAppUrl } from "~/hostedPairing";
@@ -27,7 +28,10 @@ import { draftModelSelectionApplies } from "~/lib/chatThreadActions";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { getMessages, msg } from "gt-react";
 
-/** A shareable link to a prompt on the hosted app, or null when the prompt cannot fit in one. */
+/**
+ * A shareable link to a prompt on the hosted app, or null when the prompt cannot fit in one, and in
+ * Awake's build: the hosted app is T3's, which would get a box's words and can't open the box.
+ */
 export function promptLinkFor(
   prompt: string,
   context?: {
@@ -35,7 +39,9 @@ export function promptLinkFor(
     readonly provider: string | null;
     readonly model: string | null;
   },
+  awake = IS_AWAKE_BRAND,
 ): string | null {
+  if (awake) return null;
   const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : trimMessageText(prompt);
   if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;

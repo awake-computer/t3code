@@ -65,7 +65,8 @@ const ADDRESSED: Readonly<Record<string, string>> = {
   "packages/contracts/src/environmentHttp.ts": NO_T3_CONNECT,
   "packages/contracts/src/t3ProjectFile.ts": "The schema a project's t3.json names",
   "packages/shared/src/cliRelease.ts": BOX_SHEET,
-  "packages/shared/src/connectAuth.ts": "Awake's threads have Awake's links (threadLink.ts)",
+  "packages/shared/src/connectAuth.ts":
+    "Awake's threads have Awake's links (threadLink.ts), and its prompts none (ThreadFeed.tsx)",
   "packages/shared/src/providerAuthReturnUrl.ts": "An address the web app may return to",
 };
 

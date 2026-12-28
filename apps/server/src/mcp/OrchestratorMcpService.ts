@@ -102,6 +102,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import { awakeBuild } from "../config.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -542,12 +543,17 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     (candidate) => candidate.slug === model,
   );
   const detectedVersion = provider.installedVersion ?? provider.version;
+  // In a box Awake brings the newer CLI, so a copy that can't update itself is nothing to ask for.
+  const nextStep =
+    awakeBuild && provider.versionAdvisory?.canUpdate !== true
+      ? "Awake updates it in this box, so use another model until then."
+      : "Ask the user to update it or point the provider's binary path at a newer install.";
   return Effect.fail(
     failure(
       "model_unavailable",
       updateRequired === undefined
         ? `Model ${model} is not advertised by provider ${provider.instanceId}. ${advertisedModelsHint(provider.models, model)}`
-        : `Model ${model} needs provider ${provider.instanceId} at ${withV(updateRequired.minVersion)} or newer, but the detected CLI is ${detectedVersion === null ? "an unknown version" : withV(detectedVersion)}. Ask the user to update it or point the provider's binary path at a newer install.`,
+        : `Model ${model} needs provider ${provider.instanceId} at ${withV(updateRequired.minVersion)} or newer, but the detected CLI is ${detectedVersion === null ? "an unknown version" : withV(detectedVersion)}. ${nextStep}`,
     ),
   );
 };

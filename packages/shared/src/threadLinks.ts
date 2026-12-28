@@ -6,7 +6,13 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
 
-import { AWAKE_THREAD_LINK, awakeThreadLinkPath, mentionsAwakeThread } from "./awakeThreadLinks.ts";
+import {
+  AWAKE_THREAD_LINK,
+  awakeThreadLink,
+  awakeThreadLinkPath,
+  isAwakeWorkspace,
+  mentionsAwakeThread,
+} from "./awakeThreadLinks.ts";
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { remarkKeepWindowsPaths } from "./markdownWindowsPaths.ts";
@@ -195,6 +201,7 @@ const hostedSegment = (id: string) =>
 
 /** Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself. */
 export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_APP_URL): string {
+  if (isAwakeWorkspace(origin)) return awakeThreadLink(ref, origin);
   const path = `/threads/${hostedSegment(ref.environmentId)}/${hostedSegment(ref.threadId)}`;
   return new URL(path, origin).toString();
 }
@@ -253,7 +260,7 @@ export function parseThreadLinkHref(
   if (href.startsWith(HOSTED_PREFIX)) {
     return parseHostedThreadLinkPath(href.slice(HOSTED_PREFIX.length));
   }
-  const awakePath = awakeThreadLinkPath(href);
+  const awakePath = awakeThreadLinkPath(href, appOrigins);
   if (awakePath !== null) return parseHostedThreadLinkPath(awakePath);
   if (appOrigins.length > 0 && /^https?:/i.test(href)) return parseAppThreadLink(href, appOrigins);
   if (href.startsWith(V1_PREFIX)) {

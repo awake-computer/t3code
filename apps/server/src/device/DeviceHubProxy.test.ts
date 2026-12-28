@@ -66,6 +66,7 @@ const makeAuthLayer = (prefix: string) => {
 const makeTestDeviceHost = (input: {
   readonly id: DeviceHostId;
   readonly upstream?: DeviceHost.DeviceHostReady["upstream"];
+  readonly dropsPageHeaders?: boolean | undefined;
   readonly screenshots: Array<{ readonly hostId: DeviceHostId; readonly deviceId: DeviceId }>;
 }): DeviceHost.DeviceHost["Service"] => {
   const unexpected = Effect.die("Unexpected device operation");
@@ -98,6 +99,7 @@ const makeTestDeviceHost = (input: {
     run: () => unexpected,
     helpers: { serveSimAxSettings: null, serveSimCli: null },
     ...(input.upstream ? { upstream: input.upstream } : {}),
+    ...(input.dropsPageHeaders ? { dropsPageHeaders: true } : {}),
   };
   return DeviceHost.DeviceHost.of({
     id: input.id,
@@ -124,6 +126,7 @@ const makeTestDeviceHost = (input: {
 
 const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
   readonly upstream?: DeviceHost.DeviceHostReady["upstream"];
+  readonly dropsPageHeaders?: boolean;
   readonly stream?: ReadableStream<Uint8Array>;
 }) {
   const clock = yield* Clock.Clock;
@@ -161,7 +164,15 @@ const makeProxyFixture = Effect.fn("makeProxyFixture")(function* (options?: {
     DeviceHostId.make("pool"),
   ];
   const hosts = new Map(
-    hostIds.map((id) => [id, makeTestDeviceHost({ id, upstream: options?.upstream, screenshots })]),
+    hostIds.map((id) => [
+      id,
+      makeTestDeviceHost({
+        id,
+        upstream: options?.upstream,
+        dropsPageHeaders: options?.dropsPageHeaders,
+        screenshots,
+      }),
+    ]),
   );
   const layerDevices = Layer.effect(
     DeviceService.DeviceService,
@@ -404,6 +415,48 @@ it.layer(makeAuthLayer("t3-device-hub-proxy-"))("device hub proxy", (it) => {
       );
       expect(unrouted.status).toBe(404);
       expect(requests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("keeps a page's headers from a host that asks for the server's own requests", () =>
+    Effect.gen(function* () {
+      const page = {
+        origin: "https://box.example.test",
+        referer: "https://box.example.test/thread",
+        "sec-fetch-site": "same-origin",
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+      };
+      const forwarded = Effect.fnUntraced(function* (dropsPageHeaders: boolean) {
+        const { handler, issueBearer, headers } = yield* makeProxyFixture({
+          dropsPageHeaders,
+          upstream: () =>
+            Effect.succeed({
+              url: "https://pool.test/v1/leases/lease-1/stream",
+              headers: { authorization: "Bearer agent-token" },
+              protocols: [],
+            }),
+        });
+        const session = yield* issueBearer([AuthOrchestrationReadScope]);
+        const response = yield* Effect.promise(() =>
+          handler(
+            new Request(
+              "http://t3.test/api/device-hub/vendor/serve-sim/helper/lease-1/stream.avcc?hostId=pool",
+              { headers: { ...page, accept: "*/*", authorization: `Bearer ${session.token}` } },
+            ),
+          ),
+        );
+        expect(response.status).toBe(200);
+        yield* Effect.promise(() => response.text());
+        return headers[0]!;
+      });
+      const kept = yield* forwarded(false);
+      expect(kept.origin).toBe("https://pool.test");
+      expect(kept["sec-fetch-site"]).toBe("same-origin");
+      const dropped = yield* forwarded(true);
+      for (const name of Object.keys(page)) expect(dropped[name]).toBeUndefined();
+      expect(dropped.accept).toBe("*/*");
+      expect(dropped.authorization).toBe("Bearer agent-token");
     }),
   );
 

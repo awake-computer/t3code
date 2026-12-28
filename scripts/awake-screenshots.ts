@@ -552,6 +552,20 @@ function views(input: {
     await page.mouse.move(1, 1);
     return code;
   };
+  const signClaudeIn = async (page: Page) => {
+    if (NodeFS.existsSync(claudeSignedIn)) await page.goto(`${boxOrigin}/welcome`);
+    else {
+      const code = await openClaude(page);
+      await code.fill("a-one-time-code");
+      await page.getByRole("button", { name: "Finish" }).click();
+    }
+    await page.getByText("1 agent ready.").waitFor({ timeout: 60_000 });
+    await page.mouse.move(1, 1);
+  };
+  const claudeSettings = new URLSearchParams({
+    environmentId: input.environmentId,
+    instanceId: "claudeAgent",
+  });
   const pullRequest = new URLSearchParams({
     repository: pullRequestRepository,
     number: pullRequestNumber,
@@ -730,11 +744,7 @@ function views(input: {
       // Claude Code's account, with its ways to sign in.
       name: "providers",
       open: async (page) => {
-        const target = new URLSearchParams({
-          environmentId: input.environmentId,
-          instanceId: "claudeAgent",
-        });
-        await page.goto(`${origin}/settings/providers?${target.toString()}`);
+        await page.goto(`${origin}/settings/providers?${claudeSettings.toString()}`);
         const signIn = page.getByRole("button", { name: "Sign in", exact: true });
         await signIn.first().waitFor({ timeout: 30_000 });
       },
@@ -778,18 +788,18 @@ function views(input: {
         await page.getByRole("button", { name: "Copy code" }).waitFor({ timeout: 30_000 });
       },
     },
+    { name: "signed-in", pass: 3, open: signClaudeIn },
     {
-      name: "signed-in",
+      // Claude Code signed in, on a version a newer model waits for, which Awake moves on.
+      name: "provider-signed-in",
       pass: 3,
       open: async (page) => {
-        if (NodeFS.existsSync(claudeSignedIn)) await page.goto(`${boxOrigin}/welcome`);
-        else {
-          const code = await openClaude(page);
-          await code.fill("a-one-time-code");
-          await page.getByRole("button", { name: "Finish" }).click();
-        }
-        await page.getByText("1 agent ready.").waitFor({ timeout: 60_000 });
-        await page.mouse.move(1, 1);
+        await signClaudeIn(page);
+        await page.goto(`${boxOrigin}/settings/providers?${claudeSettings.toString()}`);
+        await page
+          .getByText("once Awake updates Claude Code in your box")
+          .first()
+          .waitFor({ timeout: 30_000 });
       },
     },
     {
@@ -1081,10 +1091,10 @@ try {
   NodeFS.writeFileSync(NodePath.join(out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 }
 
-// Nineteen views at every width: the framed thread, the model picker's, the Browser panel's, the
-// browser alone's, the dropped box's three and a sign-in's six among them, the agent that isn't on in
-// the box one of them.
-const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 19);
+// Twenty views at every width: the framed thread, the model picker's, the Browser panel's, the
+// browser alone's, the dropped box's three and a sign-in's seven among them, the agent that isn't on
+// in the box one of them.
+const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 20);
 console.log(`[awake-screenshots] ${String(captured.length)} of ${String(expected)} captured.`);
 if (failures.length > 0 || captured.length !== expected) {
   const log = NodeFS.readFileSync(NodePath.join(out, "server.log"), "utf8").split("\n");

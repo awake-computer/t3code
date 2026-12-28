@@ -72,6 +72,7 @@ vi.mock("../features/read-aloud/playback", () => ({
     stop: vi.fn(),
   },
 }));
+vi.mock("../features/awake/appConfig", () => ({ awakeConfig: null }));
 vi.mock("../features/awake/threadLink", () => ({}));
 vi.mock("expo-audio", () => ({
   AudioModule: { setAudioSessionOwner: audio.setSessionOwner },

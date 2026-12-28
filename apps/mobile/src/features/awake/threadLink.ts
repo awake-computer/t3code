@@ -1,5 +1,5 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { awakeThreadLink } from "@t3tools/shared/awakeThreadLinks";
+import { awakeThreadLink, awakeWorkspace } from "@t3tools/shared/awakeThreadLinks";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 
 import { environmentCatalog } from "../../connection/catalog";
@@ -14,5 +14,5 @@ export function threadWebLink(ref: ScopedThreadRef): string {
   const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
   const name = boxNameOf(catalog, ref.environmentId);
   const box = appAtomRegistry.get(awakeBoxesAtom).boxes?.find((listed) => listed.name === name);
-  return awakeThreadLink(ref, awakeConfig.consoleOrigin, box);
+  return awakeThreadLink(ref, awakeWorkspace(awakeConfig.consoleOrigin, box?.displayName));
 }
