@@ -264,6 +264,7 @@ import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { threadOpens } from "../../state/threadOpens";
 import { McpServerIconsProvider } from "./McpServerIconsContext";
+import { useBoxAtRest } from "../awake/useAwakeBox";
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -977,7 +978,12 @@ function ThreadDetailBody(
     setGoalSheetThreadKey(null);
   }
   const goalSheetOpen = goalSheetThreadKey === selectedThreadKey && goalPresentation !== null;
+  const boxAtRest = useBoxAtRest(props.selectedThread.environmentId);
   const floatingStatus = ((): FloatingWorkingStatus | null => {
+    // A box at rest isn't a failed connection, and tapping this opens its sheet, with Wake.
+    if (boxAtRest !== null && !props.draftMode) {
+      return { kind: "connection", label: boxAtRest, onPress: props.onReconnectEnvironment };
+    }
     const connectionStatus = connectionFloatingStatus(
       {
         connectionError: props.connectionError,

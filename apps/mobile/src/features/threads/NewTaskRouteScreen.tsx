@@ -50,6 +50,8 @@ import {
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { AwakeBoxState } from "../awake/AwakeBoxState";
+import { useNoBoxOpen } from "../awake/useAwakeBox";
 
 type NewTaskRouteParams = {
   readonly incomingShareId?: string | string[];
@@ -176,6 +178,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const [searchText, setSearchText] = useState("");
   const { projectScopes, selectedEnvironmentId, setProject } = useNewTaskFlow();
   const { state: catalogState } = useWorkspaceState();
+  const noBoxOpen = useNoBoxOpen();
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const isFocused = useIsFocused();
@@ -452,7 +455,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               </View>
             )
           ) : null}
-          {listScopes.length === 0 ? (
+          {listScopes.length === 0 && noBoxOpen ? (
+            <AwakeBoxState />
+          ) : listScopes.length === 0 ? (
             <View
               collapsable={false}
               className={cn(

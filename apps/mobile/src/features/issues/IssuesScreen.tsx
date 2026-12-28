@@ -62,6 +62,8 @@ import { issueListFiltersAtom, issueProjectFilterAtom, issueSearchQuery } from "
 import { issueViewMatches, type IssueSavedViewScope } from "./issueSavedViews";
 import { SavedViewsMenu } from "../layout/workspace/SavedViewsMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
+import { AwakeBoxState } from "../awake/AwakeBoxState";
+import { useNoBoxOpen } from "../awake/useAwakeBox";
 
 const DEFAULT_ISSUE_LIST_INPUT = { state: "open", involvement: "all", limit: 50 } as const;
 const STATES = {
@@ -122,6 +124,7 @@ export function IssuesScreen(
   const workspace = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.tabs.issues)!;
   const { environments } = useWorkspaceState();
+  const noBoxOpen = useNoBoxOpen();
   // Without providers, so a provider status check does not re-render the list.
   const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const projects = useProjects();
@@ -605,6 +608,8 @@ export function IssuesScreen(
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
+          ) : noBoxOpen && !list.error ? (
+            <AwakeBoxState />
           ) : (
             <View className="px-8 py-12">
               <EmptyState

@@ -85,7 +85,7 @@ import {
 import { McpAppFullscreenScreen } from "./features/threads/McpAppFullscreenScreen";
 import { ConnectionsRouteScreen } from "./features/connection/ConnectionsRouteScreen";
 import { awakeConfig } from "./features/awake/appConfig";
-import { AwakeBoxesRouteScreen } from "./features/awake/AwakeBoxesRouteScreen";
+import { AwakeBoxRouteScreen } from "./features/awake/AwakeBoxRouteScreen";
 import { AwakeSignInRouteScreen } from "./features/awake/AwakeSignInRouteScreen";
 import { WelcomeRouteScreen } from "./features/connection/WelcomeRouteScreen";
 import { ConnectionsNewRouteScreen } from "./features/connection/ConnectionsNewRouteScreen";
@@ -176,6 +176,9 @@ import { isPresentedRoute } from "./native/workspace-stack-projection";
 import { workspaceDetailRouter } from "./features/layout/workspace/workspace-detail-selection";
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
+// Awake's build has the member's boxes where T3 Code pairs and lists environments.
+const AWAKE = awakeConfig !== null;
+const AWAKE_BOX_SHEET = sheetRoute({ detent: 0.72, maxDetent: 0.95, android: "card" });
 
 const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBrandHeaderOptions();
 
@@ -183,7 +186,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 // route options stay plain objects because registerPresentedRoutes reads them at load.
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
-  SettingsEnvironments: msg("Environments"),
+  SettingsEnvironments: AWAKE ? msg("Your box") : msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsEnvironmentNewThreads: msg("Threads"),
   SettingsEnvironmentSourceControl: msg("Source control & issues"),
@@ -199,7 +202,7 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
   SettingsAbout: msg("About"),
-  SettingsEnvironmentNew: msg("Add Environment"),
+  SettingsEnvironmentNew: AWAKE ? msg("Your box") : msg("Add Environment"),
   SettingsArchive: msg({ context: "noun, settings page of archived threads" })`Archive`,
   SettingsNavigation: msg("Navigation tabs"),
   SettingsThreadRows: msg("Thread rows"),
@@ -233,8 +236,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   WorkflowRun: msg({ context: "noun, page title for one workflow run" })`Run`,
   SettingsLegal: msg("Legal"),
   ConnectOnboarding: msg`Set up ${{ product: "T3 Connect" }}`,
-  Connections: msg("Environments"),
-  ConnectionsNew: msg("Add Environment"),
+  Connections: AWAKE ? msg("Your box") : msg("Environments"),
+  ConnectionsNew: AWAKE ? msg("Your box") : msg("Add Environment"),
 };
 
 // Native stack takes a fraction of the safe height. Nitro keeps at least 620pt for the list and options.
@@ -264,7 +267,7 @@ const SETTINGS_SCREENS = {
     },
   }),
   SettingsEnvironments: createNativeStackScreen({
-    screen: SettingsEnvironmentsRouteScreen,
+    screen: AWAKE ? AwakeBoxRouteScreen : SettingsEnvironmentsRouteScreen,
     linking: "settings/environments",
     options: settingsPage(),
   }),
@@ -333,7 +336,7 @@ const SETTINGS_SCREENS = {
     options: settingsPage(),
   }),
   SettingsEnvironmentNew: createNativeStackScreen({
-    screen: awakeConfig === null ? ConnectionsNewRouteScreen : AwakeBoxesRouteScreen,
+    screen: AWAKE ? AwakeBoxRouteScreen : ConnectionsNewRouteScreen,
     linking: "settings/environment-new",
     options: settingsPage(),
   }),
@@ -920,17 +923,21 @@ const RootStackConfig = createWorkspaceStackNavigator({
       }),
     }),
     Connections: createNativeStackScreen({
-      screen: ConnectionsRouteScreen,
+      screen: AWAKE ? AwakeBoxRouteScreen : ConnectionsRouteScreen,
       linking: "connections",
-      options: sheetRoute({ detent: 0.55, maxDetent: 0.7, android: "card" }),
+      options: AWAKE
+        ? AWAKE_BOX_SHEET
+        : sheetRoute({ detent: 0.55, maxDetent: 0.7, android: "card" }),
     }),
     ConnectionsNew: createNativeStackScreen({
-      screen: awakeConfig === null ? ConnectionsNewRouteScreen : AwakeBoxesRouteScreen,
+      screen: AWAKE ? AwakeBoxRouteScreen : ConnectionsNewRouteScreen,
       linking: "connections/new",
       options: ({ route }) =>
-        route.params?.mode === "direct"
-          ? sheetRoute({ detent: "full" })
-          : sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
+        AWAKE
+          ? AWAKE_BOX_SHEET
+          : route.params?.mode === "direct"
+            ? sheetRoute({ detent: "full" })
+            : sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
     }),
     NotFound: createNativeStackScreen({
       screen: NotFoundScreen,

@@ -56,6 +56,8 @@ import {
 } from "../layout/workspace/WorkspaceTabsContext";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { AwakeBoxState } from "../awake/AwakeBoxState";
+import { useNoBoxOpen } from "../awake/useAwakeBox";
 
 function PullRequestListError(props: { readonly message: string }) {
   const [expanded, setExpanded] = useState(false);
@@ -109,6 +111,7 @@ export function PullRequestsScreen(
   const workspace = useWorkspaceTabControls()!;
   const tab = useWorkspaceTabsSelector((state) => state.tabs.pullRequests)!;
   const { environments } = useWorkspaceState();
+  const noBoxOpen = useNoBoxOpen();
   // Without providers, so a provider status check does not re-render the list.
   const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const insets = useSafeAreaInsets();
@@ -429,6 +432,8 @@ export function PullRequestsScreen(
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>
+          ) : noBoxOpen && !result.error ? (
+            <AwakeBoxState />
           ) : (
             <View className="px-8 py-12">
               <EmptyState

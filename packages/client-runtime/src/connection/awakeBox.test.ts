@@ -8,8 +8,10 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Schema from "effect/Schema";
@@ -20,6 +22,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
+import * as Persistence from "../platform/persistence.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import * as AwakeBox from "./awakeBox.ts";
@@ -30,23 +33,38 @@ import {
   awakeBoxAttachment,
   keepAwakeBoxFile,
 } from "./awakeBoxFiles.ts";
-import { awakeBoxRegistrations } from "./awakeBoxSource.ts";
+import {
+  type AwakeBoxEnvironment,
+  type AwakeBoxMemory,
+  awakeBoxRegistrations,
+} from "./awakeBoxSource.ts";
 import * as AwakeConsole from "./awakeConsole.ts";
-import { AwakeBoxConnectionTarget } from "./awakeBoxTarget.ts";
+import { AwakeBoxConnectionRegistration, AwakeBoxConnectionTarget } from "./awakeBoxTarget.ts";
+import * as Connectivity from "./connectivity.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
+import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionProfileStore from "./profileStore.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   type ConnectionTarget,
   type PreparedConnection,
   PrimaryConnectionTarget,
 } from "./model.ts";
+import * as EnvironmentRegistry from "./registry.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
+import * as Wakeups from "./wakeups.ts";
 
 const CONSOLE = "https://app.awake.test";
 const CHAT = "https://chat-quiet-fox.cell.awake-usercontent.test";
 const BOX = "orgs/acme/boxes/ada";
+const UP = {
+  name: BOX,
+  display_name: "Ada",
+  main: true,
+  status: { state: "STATE_RUNNING", ready_time: "1970-01-01T00:00:00Z" },
+};
 const encodeDescriptor = Schema.encodeSync(Schema.fromJsonString(ExecutionEnvironmentDescriptor));
 const descriptor = {
   environmentId: EnvironmentId.make("environment-box"),
@@ -74,6 +92,7 @@ function world(routes: Partial<Record<string, Answer>> = {}) {
   const sent: Array<Sent> = [];
   let sessions = 0;
   const defaults: Record<string, Answer> = {
+    [`GET ${CONSOLE}/v1/boxes`]: () => Response.json({ boxes: [UP] }),
     [`GET ${CONSOLE}/auth/session`]: () => Response.json({ csrf_token: "csrf-1" }),
     [`POST ${CONSOLE}/v1/chat-tokens`]: () =>
       Response.json({
@@ -513,7 +532,10 @@ describe("the member's boxes as T3 Code's environments", () => {
     const many = world({
       [`GET ${CONSOLE}/v1/boxes`]: () =>
         Response.json({
-          boxes: [box(BOX, "STATE_IDLE", "Ada"), box(SECOND, "STATE_HIBERNATED")],
+          boxes: [
+            { ...box(BOX, "STATE_IDLE", "Ada"), main: true },
+            box(SECOND, "STATE_HIBERNATED"),
+          ],
           options: {},
         }),
     });
@@ -529,11 +551,14 @@ describe("the member's boxes as T3 Code's environments", () => {
     const boxes = (client: HttpClient.HttpClient) =>
       AwakeConsole.AwakeConsole.use((c) => c.boxes).pipe(Effect.provide(layers(client)));
     return Effect.gen(function* () {
-      expect(yield* boxes(many.httpClient)).toEqual([
-        { name: BOX, displayName: "Ada", up: true },
-        { name: SECOND, displayName: "ada-2", up: false },
+      expect(yield* boxes(many.httpClient)).toMatchObject([
+        { name: BOX, displayName: "Ada", main: true, phase: "awake" },
+        { name: SECOND, displayName: "ada-2", main: false, phase: "asleep" },
       ]);
-      expect(yield* boxes(one.httpClient)).toEqual([{ name: BOX, displayName: "Ada", up: true }]);
+      // GET /v1/box answers the main box, whose list alone would say so.
+      expect(yield* boxes(one.httpClient)).toMatchObject([
+        { name: BOX, displayName: "Ada", main: true, phase: "awake" },
+      ]);
       expect(yield* boxes(none.httpClient)).toEqual([]);
       // A GET carries the session and its proof, and no CSRF token.
       expect(many.sent[0]?.headers).toMatchObject({
@@ -544,16 +569,37 @@ describe("the member's boxes as T3 Code's environments", () => {
     });
   });
 
-  it.effect("lists a box once it's up, switched off once asleep, and never wakes one", () => {
-    let listed = 0;
+  /** The device's memory of the boxes it met, kept in the test. */
+  const memory = (met: ReadonlyArray<AwakeBoxEnvironment> = []) => {
+    const saves: Array<ReadonlyArray<AwakeBoxEnvironment>> = [];
+    return {
+      saves,
+      load: Effect.succeed(met),
+      save: (boxes: ReadonlyArray<AwakeBoxEnvironment>) =>
+        Effect.sync(() => void saves.push(boxes)),
+    };
+  };
+  const listings = (
+    count: number,
+    refreshes: Stream.Stream<void>,
+    met: AwakeBoxMemory = memory(),
+  ) =>
+    awakeBoxRegistrations(refreshes, met, () => {}).pipe(
+      Stream.map((listing) =>
+        listing.map((r) => [r.target.environmentId, r.target.label, r.target.box, r.up]),
+      ),
+      Stream.take(count),
+      Stream.runCollect,
+    );
+  const tokensAsked = (sent: ReadonlyArray<Sent>, name: string) =>
+    sent.filter((s) => s.url.endsWith("/v1/chat-tokens") && s.body?.includes(`"${name}"`)).length;
+
+  it.effect("lists a box once met, keeps it listed at rest, and wakes none", () => {
+    let main = "STATE_RUNNING";
+    let spare = "STATE_SUSPENDED";
     const { sent, httpClient } = world({
-      [`GET ${CONSOLE}/v1/boxes`]: () => {
-        listed += 1;
-        // The spare wakes before the third listing, and Ada's box sleeps before the fourth.
-        const spare = listed >= 3 ? "STATE_RUNNING" : "STATE_SUSPENDED";
-        const main = listed >= 4 ? "STATE_HIBERNATED" : "STATE_RUNNING";
-        return Response.json({ boxes: [box(BOX, main, "Ada"), box(SECOND, spare, "Spare")] });
-      },
+      [`GET ${CONSOLE}/v1/boxes`]: () =>
+        Response.json({ boxes: [box(BOX, main, "Ada"), box(SECOND, spare, "Spare")] }),
       [`POST ${CONSOLE}/v1/chat-tokens`]: (request) => {
         const second = request.body?.includes(SECOND) === true;
         return Response.json({
@@ -574,41 +620,319 @@ describe("the member's boxes as T3 Code's environments", () => {
           { headers: { "content-type": "application/json" } },
         ),
     });
-    const asked = (name: string) =>
-      sent.filter((s) => s.url.endsWith("/v1/chat-tokens") && s.body?.includes(`"${name}"`)).length;
+    const kept = memory();
+    const ada = ["environment-box", "Ada", BOX];
+    const other = ["environment-spare", "Spare", SECOND];
     return Effect.gen(function* () {
-      const listings = yield* awakeBoxRegistrations(
-        Stream.make(undefined, undefined, undefined, undefined),
-      ).pipe(
-        Stream.map((listing) =>
-          listing.map((r) => [r.target.environmentId, r.target.label, r.target.box, r.up]),
-        ),
-        Stream.runCollect,
-      );
-      // The second listing is the first's again, so it isn't emitted.
-      expect(listings).toEqual([
-        [["environment-box", "Ada", BOX, true]],
+      const refreshes = yield* Queue.unbounded<void>();
+      const seen = yield* Effect.forkChild(listings(3, Stream.fromQueue(refreshes), kept));
+      yield* Queue.offer(refreshes, undefined);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("1 second");
+      spare = "STATE_RUNNING";
+      yield* Queue.offer(refreshes, undefined);
+      yield* TestClock.adjust("1 second");
+      main = "STATE_HIBERNATED";
+      yield* Queue.offer(refreshes, undefined);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Fiber.join(seen)).toEqual([
+        [[...ada, true]],
         [
-          ["environment-box", "Ada", BOX, true],
-          ["environment-spare", "Spare", SECOND, true],
+          [...ada, true],
+          [...other, true],
         ],
         [
-          ["environment-box", "Ada", BOX, false],
-          ["environment-spare", "Spare", SECOND, true],
+          [...ada, false],
+          [...other, true],
         ],
       ]);
       // Each box was asked for its environment once, the spare only once it was up.
-      expect(asked(BOX)).toBe(1);
-      expect(asked(SECOND)).toBe(1);
+      expect(tokensAsked(sent, BOX)).toBe(1);
+      expect(tokensAsked(sent, SECOND)).toBe(1);
+      expect(kept.saves.map((boxes) => boxes.map((met) => met.box))).toEqual([
+        [BOX],
+        [BOX, SECOND],
+      ]);
     }).pipe(Effect.provide(layers(httpClient)));
   });
 
-  it.effect("lists nothing once signed out", () => {
-    const { httpClient } = world();
+  it.effect("lists a box it met before this launch, though it sleeps", () => {
+    const { sent, httpClient } = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () =>
+        Response.json({ boxes: [box(BOX, "STATE_HIBERNATED", "Ada")] }),
+    });
+    const met = memory([{ box: BOX, label: "Ada", environmentId: descriptor.environmentId }]);
     return Effect.gen(function* () {
-      const listings = yield* awakeBoxRegistrations(Stream.make(undefined)).pipe(Stream.runCollect);
-      expect(listings).toEqual([[]]);
+      expect(yield* listings(2, Stream.make(undefined), met)).toEqual([
+        // At once, before Awake answers, so its threads show; then as Awake says it is.
+        [["environment-box", "Ada", BOX, true]],
+        [["environment-box", "Ada", BOX, false]],
+      ]);
+      expect(sent.map((s) => s.url)).toEqual([`${CONSOLE}/v1/boxes`]);
+      expect(met.saves).toEqual([]);
+    }).pipe(Effect.provide(layers(httpClient)));
+  });
+
+  const once = Stream.concat(Stream.make(undefined), Stream.never);
+
+  it.effect(
+    "says why a box that is up didn't open, and doesn't keep asking after a refusal",
+    () => {
+      let door = { status: 503, body: { code: "chat_unavailable" } };
+      const { sent, httpClient } = world({
+        [`GET ${CONSOLE}/v1/boxes`]: () => Response.json({ boxes: [box(BOX, "STATE_RUNNING")] }),
+        [`POST ${CHAT}/__awake/native/session`]: () =>
+          Response.json(door.body, { status: door.status }),
+      });
+      const told: Array<string | null> = [];
+      // A second at a time, as each question starts the wait for the next.
+      const seconds = (count: number) =>
+        Effect.repeat(TestClock.adjust("1 second"), { times: count - 1 });
+      return Effect.gen(function* () {
+        yield* Effect.forkChild(
+          Stream.runDrain(
+            awakeBoxRegistrations(once, memory(), (name, error) => {
+              expect(name).toBe(BOX);
+              told.push(error?.message ?? null);
+            }),
+          ),
+        );
+        // Its chat may still be starting, so it's asked again within seconds.
+        yield* seconds(20);
+        expect(told.length).toBeGreaterThan(5);
+        expect(new Set(told)).toEqual(new Set(["The box isn't ready yet (chat_unavailable)."]));
+        door = { status: 403, body: { code: "chat_disabled" } };
+        const before = told.length;
+        yield* seconds(60);
+        const refusals = told.slice(before);
+        expect(new Set(refusals)).toEqual(
+          new Set(["Awake refused to open the box (chat_disabled)."]),
+        );
+        expect(refusals.length).toBeLessThanOrEqual(2);
+        expect(tokensAsked(sent, BOX)).toBe(told.length);
+      }).pipe(Effect.provide(layers(httpClient)));
+    },
+  );
+
+  it.effect("asks again within seconds while a box wakes, and then stops", () => {
+    let asked = 0;
+    const { httpClient } = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () => {
+        asked += 1;
+        return Response.json({
+          boxes: [box(BOX, asked < 4 ? "STATE_WAKING" : "STATE_HIBERNATED")],
+        });
+      },
+    });
+    return Effect.gen(function* () {
+      yield* Effect.forkChild(Stream.runDrain(awakeBoxRegistrations(once, memory(), () => {})));
+      yield* TestClock.adjust("1 second");
+      expect(asked).toBe(1);
+      yield* TestClock.adjust("9 seconds");
+      expect(asked).toBe(4);
+      yield* TestClock.adjust("5 minutes");
+      expect(asked).toBe(4);
+    }).pipe(Effect.provide(layers(httpClient)));
+  });
+
+  it.effect("lists nothing once signed out, and forgets the boxes it met", () => {
+    const { httpClient } = world();
+    const met = memory([{ box: BOX, label: "Ada", environmentId: descriptor.environmentId }]);
+    return Effect.gen(function* () {
+      expect(yield* listings(2, Stream.make(undefined), met)).toEqual([
+        [["environment-box", "Ada", BOX, true]],
+        [],
+      ]);
+      expect(met.saves).toEqual([[]]);
     }).pipe(Effect.provide(layers(httpClient, { token: null })));
+  });
+
+  it.effect("keeps the last list while Awake gives no answer", () => {
+    const { httpClient } = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () => Response.json({ code: "unavailable" }, { status: 503 }),
+    });
+    const met = memory([{ box: BOX, label: "Ada", environmentId: descriptor.environmentId }]);
+    return Effect.gen(function* () {
+      const all = yield* awakeBoxRegistrations(Stream.make(undefined), met, () => {}).pipe(
+        Stream.runCollect,
+      );
+      expect(all).toHaveLength(1);
+      expect(met.saves).toEqual([]);
+      const { observed } = yield* AwakeConsole.AwakeConsole;
+      expect(yield* SubscriptionRef.get(observed)).toEqual({ boxes: null, answer: "unanswered" });
+    }).pipe(Effect.provide(layers(httpClient)));
+  });
+});
+
+describe("a box at rest", () => {
+  const asleep = { ...UP, status: { ...UP.status, state: "STATE_HIBERNATED" } };
+
+  it.effect("is never woken by a connection, nor by a request on a session from before", () => {
+    let main: object = UP;
+    const { sent, httpClient } = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () => Response.json({ boxes: [main] }),
+    });
+    const elsewhere = () => sent.filter((s) => s.url !== `${CONSOLE}/v1/boxes`).length;
+    return Effect.gen(function* () {
+      const sessions = yield* AwakeBox.AwakeBoxSessions;
+      yield* sessions.prepare(target);
+      const before = elsewhere();
+      // Its socket drops as it goes to sleep, and T3 Code connects again.
+      main = asleep;
+      const refused = yield* Effect.flip(sessions.prepare(target));
+      expect(refused).toMatchObject({ _tag: "ConnectionBlockedError", reason: "permission" });
+      expect(refused.message).toContain("Ada isn't awake.");
+      const url = `${CHAT}/api/assets/t/a.png`;
+      expect(yield* Effect.flip(sessions.sign(BOX, { method: "GET", url }))).toEqual(refused);
+      expect(yield* Effect.flip(sessions.authorize(BOX))).toEqual(refused);
+      yield* sessions.forget;
+      yield* Effect.flip(sessions.prepare(target));
+      yield* Effect.flip(sessions.describe(BOX));
+      // The console was asked for the box list, and nothing that could wake the box.
+      expect(elsewhere()).toBe(before);
+
+      main = UP;
+      yield* sessions.prepare(target);
+    }).pipe(Effect.provide(layers(httpClient)));
+  });
+
+  it.effect("wakes on its owner's tap, and shows as waking before its cell answers", () => {
+    const { sent, httpClient } = world({
+      [`GET ${CONSOLE}/v1/boxes`]: () => Response.json({ boxes: [asleep] }),
+      [`POST ${CONSOLE}/v1/chat-tokens`]: () =>
+        Response.json({ waking: { name: "orgs/acme/operations/op_1" } }, { status: 202 }),
+    });
+    return Effect.gen(function* () {
+      const awake = yield* AwakeConsole.AwakeConsole;
+      yield* awake.wake(BOX);
+      expect(sent.find((s) => s.method === "POST")?.body).toBe(`{"box":"${BOX}"}`);
+      const observed = () => SubscriptionRef.get(awake.observed);
+      expect((yield* observed()).boxes).toMatchObject([{ phase: "waking", up: false }]);
+      // Awake took the wake, so a list that never says so stops being overruled.
+      yield* TestClock.adjust("31 seconds");
+      yield* awake.boxes;
+      expect((yield* observed()).boxes).toMatchObject([{ phase: "asleep", canWake: true }]);
+    }).pipe(Effect.provide(layers(httpClient)));
+  });
+
+  it.effect("says why Awake didn't do what its owner asked", () => {
+    const refusing = (status: number, body: object) =>
+      world({
+        [`POST ${CONSOLE}/v1/chat-tokens`]: () => Response.json(body, { status }),
+        [`POST ${CONSOLE}/v1/box:restart`]: () => Response.json(body, { status }),
+      }).httpClient;
+    const refusal = (client: HttpClient.HttpClient, action: "wake" | "restart" = "wake") =>
+      AwakeConsole.AwakeConsole.use((awake) => awake[action](BOX)).pipe(
+        Effect.flip,
+        Effect.map((error) => error.refusal),
+        Effect.provide(layers(client)),
+      );
+    const refused = (reason: string, holds?: ReadonlyArray<string>) => ({
+      code: "failed_precondition",
+      reason,
+      holds,
+    });
+    return Effect.gen(function* () {
+      expect(yield* refusal(refusing(409, refused("BOX_HELD", ["KIND_LEGAL_HOLD"])))).toBe("held");
+      expect(yield* refusal(refusing(409, refused("BOX_HELD", ["KIND_BILLING"])))).toBe(
+        "license-ended",
+      );
+      expect(yield* refusal(refusing(409, refused("BOX_NOT_RUNNING")), "restart")).toBe(
+        "not-running",
+      );
+      expect(yield* refusal(refusing(403, refused("POLICY_DENIED")))).toBe("policy");
+      expect(yield* refusal(refusing(409, refused("CHAT_UNSUPPORTED")))).toBe("unsupported");
+      expect(yield* refusal(refusing(429, refused("RATE_LIMITED")))).toBe("busy");
+      expect(yield* refusal(refusing(503, { code: "unavailable" }))).toBe("unreachable");
+      expect(yield* refusal(refusing(404, refused("BOX_NOT_FOUND")))).toBe("other");
+      expect(yield* refusal(refusing(401, { code: "unauthenticated" }))).toBe("signed-out");
+    });
+  });
+
+  it.effect("offers the actions policy allows, by the main box or a further one's name", () => {
+    const options = {
+      options: {
+        suspend: true,
+        keep_awake: [
+          { duration: "3600s", allowed: true },
+          { duration: "14400s", allowed: true },
+          { duration: "28800s" },
+        ],
+      },
+    };
+    const further = "orgs/acme/boxes/ada-2";
+    const { sent, httpClient } = world({
+      [`GET ${CONSOLE}/v1/box/options`]: () => Response.json(options),
+      [`GET ${CONSOLE}/v1/box/options?box=${encodeURIComponent(further)}`]: () =>
+        Response.json({ code: "not_found" }, { status: 404 }),
+      [`POST ${CONSOLE}/v1/box:keep-awake`]: () => Response.json({ box: UP }),
+    });
+    return Effect.gen(function* () {
+      const awake = yield* AwakeConsole.AwakeConsole;
+      const [main] = yield* awake.boxes;
+      expect(yield* awake.options(main!)).toEqual(
+        Option.some({ suspend: true, restart: false, keepAwakeMinutes: [60, 240] }),
+      );
+      expect(yield* awake.options({ ...main!, name: further, main: false })).toEqual(Option.none());
+      yield* awake.keepAwake(BOX, 240);
+      expect(sent.find((s) => s.url.endsWith("keep-awake"))?.body).toBe(
+        `{"box":"${BOX}","minutes":240}`,
+      );
+    }).pipe(Effect.provide(layers(httpClient)));
+  });
+
+  it.effect("has its waiting connection tried again once it's up, and only then", () => {
+    let attempts = 0;
+    const registry = EnvironmentRegistry.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(
+            ConnectionDriver.ConnectionDriver,
+            ConnectionDriver.ConnectionDriver.of({
+              connect: () => {
+                attempts += 1;
+                return Effect.fail(
+                  new ConnectionBlockedError({ reason: "permission", detail: "Ada isn't awake." }),
+                );
+              },
+              preflight: () => Effect.succeed("unchecked"),
+              checkHost: () => Effect.succeed("unchecked"),
+            }),
+          ),
+          Connectivity.layer({ status: Effect.succeed("online"), changes: Stream.never }),
+          Wakeups.layer({ changes: Stream.never }),
+          Layer.succeed(Persistence.ConnectionTargetStore, {
+            list: Effect.succeed([]),
+            listDisabled: Effect.succeed([]),
+            listRemoved: Effect.succeed([]),
+            listPinned: Effect.succeed([]),
+            listLastConnectedRoutes: Effect.succeed(new Map()),
+          }),
+          unused(Persistence.ConnectionRegistrationStore),
+          unused(Persistence.EnvironmentCacheStore),
+          unused(ConnectionProfileStore.ConnectionProfileStore),
+          unused(ConnectionCredentialStore.ConnectionCredentialStore),
+          unused(ClientCapabilities.SshEnvironmentGateway),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const { reconcilePlatform, entries } = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const list = (up: boolean) =>
+        Effect.andThen(
+          reconcilePlatform([new AwakeBoxConnectionRegistration({ target, up })]),
+          TestClock.adjust("1 second"),
+        );
+      yield* list(true);
+      expect(attempts).toBe(1);
+      yield* list(false);
+      yield* TestClock.adjust("1 hour");
+      expect(attempts).toBe(1);
+      // Switched on all the while, so its cached threads stay on screen.
+      expect((yield* SubscriptionRef.get(entries)).get(target.environmentId)?.enabled).toBe(true);
+      yield* list(true);
+      expect(attempts).toBe(2);
+    }).pipe(Effect.provide(registry));
   });
 });
 

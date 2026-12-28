@@ -1,4 +1,5 @@
 import { msg } from "gt-i18n";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -6,12 +7,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { translatableDetail } from "../errors/translatable.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import { AwakeBoxReply, type AwakeBoxSummary, awakeBoxSummary } from "./awakeBoxState.ts";
 import { ConnectionBlockedError, ConnectionTransientError } from "./model.ts";
 
 /**
@@ -38,13 +41,43 @@ export interface AwakeChatGrant {
   readonly box: string;
 }
 
-/** A box of the member's, as Awake last observed it. */
-export interface AwakeBoxSummary {
-  /** The box's resource name, `orgs/{org}/boxes/{box}`. */
-  readonly name: string;
-  readonly displayName: string;
-  /** Whether a runner runs: the box is running, or running with nothing connected for a while. */
-  readonly up: boolean;
+/** The member's boxes as Awake last answered them, which the app's screens show. */
+export interface AwakeBoxesObserved {
+  /** The main box first; null until Awake first answers, and while signed out. */
+  readonly boxes: ReadonlyArray<AwakeBoxSummary> | null;
+  /** How the last question went; with "unanswered", `boxes` is what Awake said before. */
+  readonly answer: "not-asked" | "answered" | "unanswered" | "signed-out";
+}
+
+/** What a member may do to their box now, as Awake's policy decides it (FDD-0034 §6.1). */
+export interface AwakeBoxOptions {
+  readonly suspend: boolean;
+  readonly restart: boolean;
+  /** The lengths policy allows it to be kept awake for, in minutes, as Awake orders them. */
+  readonly keepAwakeMinutes: ReadonlyArray<number>;
+}
+
+/** Why Awake didn't do what a member asked of their box. */
+export const AwakeBoxRefusal = Schema.Literals([
+  "held",
+  "license-ended",
+  "not-running",
+  "policy",
+  "unsupported",
+  "busy",
+  "signed-out",
+  "unreachable",
+  "other",
+]);
+export type AwakeBoxRefusal = typeof AwakeBoxRefusal.Type;
+
+export class AwakeBoxActionError extends Schema.TaggedError<AwakeBoxActionError>()(
+  "AwakeBoxActionError",
+  { refusal: AwakeBoxRefusal },
+) {
+  override get message(): string {
+    return `Awake did not do this: ${this.refusal}.`;
+  }
 }
 
 /** Awake's console, as the Awake app calls it: the routes the console's own pages call. */
@@ -56,14 +89,29 @@ export class AwakeConsole extends Context.Service<
       ReadonlyArray<AwakeBoxSummary>,
       ConnectionBlockedError | ConnectionTransientError
     >;
+    /** What `boxes` last answered. */
+    readonly observed: SubscriptionRef.SubscriptionRef<AwakeBoxesObserved>;
     /** A connection token for the box's chat, which `box:attach` decides (FDD-0053 §6.2). */
     readonly chatToken: (
       box: string,
     ) => Effect.Effect<AwakeChatGrant, ConnectionBlockedError | ConnectionTransientError>;
+    /** Wakes the box, as its owner's tap asks: nothing else may (FDD-0074 §5.1). */
+    readonly wake: (box: string) => Effect.Effect<void, AwakeBoxActionError>;
+    /** None where Awake serves no box actions. */
+    readonly options: (
+      box: AwakeBoxSummary,
+    ) => Effect.Effect<Option.Option<AwakeBoxOptions>, AwakeBoxActionError>;
+    readonly suspend: (box: string) => Effect.Effect<void, AwakeBoxActionError>;
+    readonly restart: (box: string) => Effect.Effect<void, AwakeBoxActionError>;
+    /** Keeps the box awake for `minutes` from now; 0 ends a keep-awake. */
+    readonly keepAwake: (box: string, minutes: number) => Effect.Effect<void, AwakeBoxActionError>;
   }
 >()("@t3tools/client-runtime/connection/awakeConsole") {}
 
 const REQUEST_TIMEOUT = Duration.seconds(15);
+// How long a wake Awake accepted shows before its box list says so too.
+const WAKE_ACCEPTED_MS = 30_000;
+const SIGNED_OUT: AwakeBoxesObserved = { boxes: null, answer: "signed-out" };
 
 const decodeSessionReply = Schema.decodeUnknownEffect(Schema.Struct({ csrf_token: Schema.String }));
 const decodeChatGrant = Schema.decodeUnknownEffect(
@@ -74,31 +122,61 @@ const decodeChatGrant = Schema.decodeUnknownEffect(
     box: Schema.String,
   }),
 );
-const encodeChatTokenRequest = Schema.encodeEffect(
-  Schema.fromJsonString(Schema.Struct({ box: Schema.String })),
+const encodeBoxRequest = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ box: Schema.String, minutes: Schema.optionalKey(Schema.Number) }),
+  ),
 );
-const BoxReply = Schema.Struct({
-  name: Schema.String,
-  display_name: Schema.optionalKey(Schema.String),
-  status: Schema.optionalKey(Schema.Struct({ state: Schema.optionalKey(Schema.String) })),
-});
 const decodeBoxes = Schema.decodeUnknownEffect(
-  Schema.Struct({ boxes: Schema.optionalKey(Schema.Array(BoxReply)) }),
+  Schema.Struct({ boxes: Schema.optionalKey(Schema.Array(AwakeBoxReply)) }),
 );
-const decodeBox = Schema.decodeUnknownEffect(Schema.Struct({ box: BoxReply }));
-const UP_STATES: ReadonlySet<string> = new Set(["STATE_RUNNING", "STATE_IDLE"]);
-const boxSummary = (box: typeof BoxReply.Type): AwakeBoxSummary => ({
-  name: box.name,
-  displayName: box.display_name ?? box.name.slice(box.name.lastIndexOf("/") + 1),
-  up: UP_STATES.has(box.status?.state ?? ""),
-});
+const decodeBox = Schema.decodeUnknownEffect(Schema.Struct({ box: AwakeBoxReply }));
+const decodeOptions = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    options: Schema.optionalKey(
+      Schema.Struct({
+        suspend: Schema.optionalKey(Schema.Boolean),
+        restart: Schema.optionalKey(Schema.Boolean),
+        keep_awake: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              duration: Schema.String,
+              allowed: Schema.optionalKey(Schema.Boolean),
+            }),
+          ),
+        ),
+      }),
+    ),
+  }),
+);
 
 const decodeRefusal = Schema.decodeUnknownOption(
   Schema.Struct({
     code: Schema.optionalKey(Schema.String),
     reason: Schema.optionalKey(Schema.String),
+    holds: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
 );
+
+/** Why the console refused a box action, by its status and BoxService's reason (FDD-0034 §5). */
+function actionRefusal(status: number, body: unknown): AwakeBoxRefusal {
+  const refusal = Option.getOrUndefined(decodeRefusal(body));
+  if (status === 401) return "signed-out";
+  if (status === 429) return "busy";
+  switch (refusal?.reason) {
+    case "BOX_HELD":
+      return refusal.holds?.includes("KIND_BILLING") === true ? "license-ended" : "held";
+    case "BOX_NOT_RUNNING":
+      return "not-running";
+    case "POLICY_DENIED":
+      return "policy";
+    case "BOX_ACTIONS_UNSUPPORTED":
+    case "CHAT_UNSUPPORTED":
+      return "unsupported";
+    default:
+      return status >= 500 ? "unreachable" : "other";
+  }
+}
 
 const signedOutError = () =>
   new ConnectionBlockedError({
@@ -206,13 +284,13 @@ export const make = Effect.gen(function* () {
   });
 
   /** Ends the session when the console refused its token, whatever the request. */
-  const refused = Effect.fnUntraced(function* (token: string, status: number, body: unknown) {
-    if (status === 401) {
-      csrf = undefined;
-      yield* session.ended(token);
-    }
-    return yield* refusalError(status, body);
+  const endedBy = Effect.fnUntraced(function* (token: string, status: number) {
+    if (status !== 401) return;
+    csrf = undefined;
+    yield* session.ended(token);
   });
+  const refused = (token: string, status: number, body: unknown) =>
+    Effect.andThen(endedBy(token, status), Effect.fail(refusalError(status, body)));
 
   const csrfFor = (token: string, renew: boolean) =>
     csrfLock.withPermits(1)(
@@ -228,7 +306,10 @@ export const make = Effect.gen(function* () {
       }),
     );
 
-  /** A POST with the session's CSRF token, asked again once if the console says it changed. */
+  /**
+   * A POST with the session's CSRF token, asked again once if the console says it changed. It
+   * answers whatever the console did, a refusal too, which each caller reads in its own words.
+   */
   const post = Effect.fnUntraced(function* (path: string, body: string) {
     const token = yield* currentToken;
     for (const renew of [false, true]) {
@@ -236,13 +317,12 @@ export const make = Effect.gen(function* () {
       const reply = yield* send("POST", path, token, { "x-csrf-token": value }, body);
       const refusal = Option.getOrUndefined(decodeRefusal(reply.json));
       if (reply.status === 403 && refusal?.reason === "csrf_rejected" && !renew) continue;
-      if (reply.status < 200 || reply.status > 299) {
-        return yield* refused(token, reply.status, reply.json);
-      }
-      return reply.json;
+      yield* endedBy(token, reply.status);
+      return reply;
     }
     return yield* refusalError(403, { reason: "csrf_rejected" });
   });
+  const accepted = (status: number) => status >= 200 && status <= 299;
 
   /** A GET, which carries no CSRF token; `missing` is the status that answers nothing, not a refusal. */
   const get = Effect.fnUntraced(function* (path: string, missing: number) {
@@ -253,32 +333,118 @@ export const make = Effect.gen(function* () {
     return Option.some(reply.json);
   });
 
-  const boxes = Effect.gen(function* () {
+  const observed = yield* SubscriptionRef.make<AwakeBoxesObserved>({
+    boxes: null,
+    answer: "not-asked",
+  });
+  // Until when a wake Awake accepted counts, for a list read before the box's cell has answered it.
+  const wakes = new Map<string, number>();
+
+  const listBoxes = Effect.gen(function* () {
     // Without more boxes, /v1/boxes is unimplemented (501), and the main box is all there is.
     const listed = yield* get("/v1/boxes", 501);
     if (Option.isSome(listed)) {
       const decoded = yield* decodeBoxes(listed.value).pipe(Effect.mapError(invalidReplyError));
-      return (decoded.boxes ?? []).map(boxSummary);
+      return (decoded.boxes ?? []).map((box) => awakeBoxSummary(box));
     }
     // A member with no box yet has none (404); the console's Home makes it.
     const main = yield* get("/v1/box", 404);
     if (Option.isNone(main)) return [];
     const decoded = yield* decodeBox(main.value).pipe(Effect.mapError(invalidReplyError));
-    return [boxSummary(decoded.box)];
-  }).pipe(Effect.withSpan("clientRuntime.awake.console.boxes"));
+    return [awakeBoxSummary(decoded.box, true)];
+  });
+
+  const boxes = listBoxes.pipe(
+    Effect.zipWith(Clock.currentTimeMillis, (listed, now) =>
+      listed.map((box): AwakeBoxSummary => {
+        if (!box.canWake) wakes.delete(box.name);
+        return (wakes.get(box.name) ?? 0) > now ? { ...box, phase: "waking", canWake: false } : box;
+      }),
+    ),
+    Effect.tap((listed) => SubscriptionRef.set(observed, { boxes: listed, answer: "answered" })),
+    Effect.tapError((error) =>
+      SubscriptionRef.update(observed, (last) =>
+        error.reason === "authentication" ? SIGNED_OUT : { ...last, answer: "unanswered" as const },
+      ),
+    ),
+    Effect.withSpan("clientRuntime.awake.console.boxes"),
+  );
 
   const chatToken = Effect.fn("clientRuntime.awake.console.chatToken")(function* (box: string) {
-    const json = yield* post(
+    const reply = yield* post(
       "/v1/chat-tokens",
-      yield* encodeChatTokenRequest({ box }).pipe(Effect.orDie), // a string can't fail to encode
+      yield* encodeBoxRequest({ box }).pipe(Effect.orDie), // a string can't fail to encode
     );
-    const grant = yield* decodeChatGrant(json).pipe(Effect.mapError(invalidReplyError));
+    if (!accepted(reply.status)) return yield* refusalError(reply.status, reply.json);
+    if (reply.status === 202) {
+      return yield* new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...translatableDetail(msg("Your box is waking.")),
+      });
+    }
+    const grant = yield* decodeChatGrant(reply.json).pipe(Effect.mapError(invalidReplyError));
     const expiresAtEpochMs = Date.parse(grant.expires_at);
     if (!Number.isFinite(expiresAtEpochMs)) return yield* invalidReplyError();
     return { token: grant.token, url: grant.url, expiresAtEpochMs, box: grant.box };
   });
 
-  return AwakeConsole.of({ boxes, chatToken });
+  const unanswered = (error: ConnectionBlockedError | ConnectionTransientError) =>
+    new AwakeBoxActionError({
+      refusal: error.reason === "authentication" ? "signed-out" : "unreachable",
+    });
+
+  /** One of the box's actions, then its state again, so the app shows what it brought. */
+  const act = (path: string) =>
+    Effect.fn("clientRuntime.awake.console.act")(function* (box: string, minutes?: number) {
+      const body = yield* encodeBoxRequest({
+        box,
+        ...(minutes === undefined ? {} : { minutes }),
+      }).pipe(Effect.orDie); // a string and a number can't fail to encode
+      const reply = yield* post(path, body).pipe(Effect.mapError(unanswered));
+      if (!accepted(reply.status)) {
+        return yield* new AwakeBoxActionError({ refusal: actionRefusal(reply.status, reply.json) });
+      }
+      // Only a wake answers 202: Awake took it, and the box's cell answers it in its own time.
+      if (reply.status === 202) {
+        wakes.set(box, (yield* Clock.currentTimeMillis) + WAKE_ACCEPTED_MS);
+      }
+      yield* Effect.ignore(boxes);
+    });
+
+  const options = Effect.fn("clientRuntime.awake.console.options")(function* (
+    box: AwakeBoxSummary,
+  ) {
+    // The main box goes unnamed, as an Awake without more boxes takes no name (FDD-0063 §6.6).
+    const path = box.main
+      ? "/v1/box/options"
+      : `/v1/box/options?box=${encodeURIComponent(box.name)}`;
+    const reply = yield* get(path, 404).pipe(Effect.mapError(unanswered));
+    if (Option.isNone(reply)) return Option.none<AwakeBoxOptions>();
+    // An answer this app can't read offers nothing, as none does.
+    return Option.map(
+      yield* Effect.option(decodeOptions(reply.value)),
+      ({ options: may }): AwakeBoxOptions => ({
+        suspend: may?.suspend === true,
+        restart: may?.restart === true,
+        keepAwakeMinutes: (may?.keep_awake ?? [])
+          .filter((choice) => choice.allowed === true)
+          .map((choice) => Number.parseInt(choice.duration, 10) / 60)
+          .filter((minutes) => Number.isInteger(minutes) && minutes > 0),
+      }),
+    );
+  });
+
+  return AwakeConsole.of({
+    boxes,
+    observed,
+    chatToken,
+    // The same question that opens a box's chat wakes one at rest, and Awake says which it did.
+    wake: act("/v1/chat-tokens"),
+    options,
+    suspend: act("/v1/box:suspend"),
+    restart: act("/v1/box:restart"),
+    keepAwake: act("/v1/box:keep-awake"),
+  });
 });
 
 export const layer = Layer.effect(AwakeConsole, make);

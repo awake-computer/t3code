@@ -11,6 +11,7 @@ import { cn } from "../../lib/cn";
 import { useDeadlinePassed } from "../../lib/clock";
 import { syncingThreadsEnvironmentIdsAtom } from "../../state/threads";
 import { useWorkspaceState } from "../../state/workspace";
+import { useBoxAtRest } from "../awake/useAwakeBox";
 import {
   workspaceConnectionStatusPresentation,
   type WorkspaceConnectionStatusPresentation,
@@ -37,7 +38,11 @@ export function WorkspaceConnectionStatusProvider(props: { readonly children: Re
   const m = useMessages();
   // The syncing set is already delayed, so it shows without the delay below.
   const syncingRows = useAtomValue(syncingThreadsEnvironmentIdsAtom).size > 0;
-  const presentation = workspaceConnectionStatusPresentation(state, m, syncingRows);
+  // A box at rest says so in the title itself, where this would say it can't connect.
+  const boxAtRest = useBoxAtRest() !== null && state.networkStatus !== "offline";
+  const presentation = boxAtRest
+    ? null
+    : workspaceConnectionStatusPresentation(state, m, syncingRows);
   const hasStatus = presentation !== null;
   // When the current status run began; a gap in the status restarts the delay.
   const [statusSince, setStatusSince] = useState(() => (hasStatus ? Date.now() : null));

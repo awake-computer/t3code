@@ -1,4 +1,5 @@
 import { NATIVE_WORKSPACE_COLUMNS_SUPPORTED } from "../native/NativeWorkspaceColumns";
+import { useAtomValue } from "@effect/atom-react";
 import Constants from "expo-constants";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -6,7 +7,9 @@ import { Platform, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { T3Wordmark } from "./T3Wordmark";
+import { AwakeBoxTitle } from "../features/awake/AwakeBoxTitle";
 import { awakeConfig } from "../features/awake/appConfig";
+import { awakeBoxAtom } from "../features/awake/boxes";
 import { APP_NAME } from "../lib/appName";
 import { IPAD_HOME_TITLE_OFFSET } from "../lib/layoutMetrics";
 import { resolveMobileStageLabel } from "../lib/mobileBranding";
@@ -31,6 +34,7 @@ export function CompactBrandTitle(
   } = {},
 ) {
   const gt = useGT();
+  const awakeBox = useAtomValue(awakeBoxAtom);
   const stageLabel = resolveMobileStageLabel(Constants.expoConfig?.extra?.appVariant);
   const titleOffset = brandTitleOffset();
   const { scale } = useAndroidControlSizing();
@@ -40,6 +44,17 @@ export function CompactBrandTitle(
   const showStage =
     stageLabel !== null &&
     (!props.fit || availableWidth === null || fullWidth === null || fullWidth <= availableWidth);
+
+  if (awakeBox !== null) {
+    return (
+      <AwakeBoxTitle
+        box={awakeBox}
+        screen={props.accessibilityLabel ?? gt`${{ appName: APP_NAME }}, Threads`}
+        allowFontScaling={props.allowFontScaling}
+        marginLeft={titleOffset}
+      />
+    );
+  }
 
   const title = (
     <View

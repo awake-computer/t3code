@@ -892,6 +892,21 @@ export const make = Effect.gen(function* () {
 
           yield* installEntryLocked(entry, { retainEquivalentRuntime: true });
 
+          // An Awake box that came up: the connection that waited for it tries again.
+          if (
+            registration._tag === "AwakeBoxConnectionRegistration" &&
+            registration.up &&
+            previous !== undefined
+          ) {
+            const scope = (yield* SubscriptionRef.get(serviceScopes)).get(target.environmentId);
+            if (
+              scope !== undefined &&
+              (yield* SubscriptionRef.get(scope.supervisor.state)).phase !== "connected"
+            ) {
+              yield* scope.supervisor.retryNow;
+            }
+          }
+
           if (
             bearerReplaced &&
             registration._tag === "BearerConnectionRegistration" &&

@@ -1,4 +1,9 @@
-import { AwakeBox, AwakeBoxFiles } from "@t3tools/client-runtime/connection";
+import {
+  AwakeBox,
+  AwakeBoxFiles,
+  type AwakeBoxSummary,
+  AwakeConsole,
+} from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -73,3 +78,35 @@ export async function adoptAwakeBoxAttachment(
     console.warn("[awake] could not keep an uploaded file", error);
   });
 }
+
+type Awake = AwakeConsole.AwakeConsole["Service"];
+
+/** Asks Awake for something of the member's box: null once Awake took it, or why it didn't. */
+export function askAwake(
+  ask: (awake: Awake) => Effect.Effect<unknown, AwakeConsole.AwakeBoxActionError>,
+): Promise<AwakeConsole.AwakeBoxRefusal | null> {
+  return run(
+    Effect.gen(function* () {
+      const awake = yield* Effect.serviceOption(AwakeConsole.AwakeConsole);
+      if (Option.isSome(awake)) yield* ask(awake.value);
+      return null;
+    }).pipe(Effect.catch((error) => Effect.succeed(error.refusal))),
+  );
+}
+
+/** What the member may do to `box` now; null where Awake offers nothing, or gave no answer. */
+export function awakeBoxOptions(
+  box: AwakeBoxSummary,
+): Promise<AwakeConsole.AwakeBoxOptions | null> {
+  return run(
+    Effect.gen(function* () {
+      const awake = yield* Effect.serviceOption(AwakeConsole.AwakeConsole);
+      if (Option.isNone(awake)) return null;
+      return Option.getOrNull(yield* awake.value.options(box));
+    }).pipe(Effect.orElseSucceed(() => null)),
+  );
+}
+
+/** Reads the member's boxes again, as pulling the box sheet does. */
+export const readAwakeBoxes = (): Promise<unknown> =>
+  askAwake((awake) => Effect.ignore(awake.boxes));

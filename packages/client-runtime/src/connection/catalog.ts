@@ -146,13 +146,12 @@ export function connectionRegistrationCatalogEntry(
   switch (registration._tag) {
     case "PrimaryConnectionRegistration":
     case "RelayConnectionRegistration":
+    case "AwakeBoxConnectionRegistration":
       return {
         target: registration.target,
         profile: Option.none(),
         enabled: true,
       };
-    case "AwakeBoxConnectionRegistration":
-      return { target: registration.target, profile: Option.none(), enabled: registration.up };
     case "BearerConnectionRegistration":
     case "SshConnectionRegistration":
       return {

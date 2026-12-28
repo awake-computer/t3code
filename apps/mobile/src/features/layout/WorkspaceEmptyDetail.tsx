@@ -7,6 +7,7 @@ import { NewThreadButton } from "../../components/NewThreadButton";
 import { FloatingActionButton } from "../../components/ui/FloatingActionButton";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { awakeConfig } from "../awake/appConfig";
 import { workspaceUsesColumns, type WorkspaceTab } from "./workspace/workspace-tabs-state";
 
 export function WorkspaceEmptyDetail(props: {
@@ -29,7 +30,8 @@ export function WorkspaceEmptyDetail(props: {
             : "flex-1 items-center justify-center bg-screen px-10"
         }
       >
-        {props.onAddConnection ? (
+        {/* In Awake's build the list beside this says what the member's box is doing. */}
+        {props.onAddConnection && awakeConfig === null ? (
           <View className="w-full max-w-[430px]">
             <EmptyState
               title={gt`No environments connected`}

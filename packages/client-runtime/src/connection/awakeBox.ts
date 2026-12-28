@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpMethod from "effect/http/HttpMethod";
@@ -17,6 +18,7 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { translatableDetail } from "../errors/translatable.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
+import type { AwakeBoxSummary } from "./awakeBoxState.ts";
 import { AwakeConsole, AwakeConsoleSession } from "./awakeConsole.ts";
 import { awakeBoxConnectionId, type AwakeBoxConnectionTarget } from "./awakeBoxTarget.ts";
 import { DpopConnectionCredential } from "./catalog.ts";
@@ -129,6 +131,17 @@ const invalidEntryError = () =>
     ...translatableDetail(msg("Awake named a box address this app will not open.")),
   });
 
+/** A box at rest is left there: only its owner's tap wakes one, and a connection isn't that. */
+const restingError = (box: AwakeBoxSummary | undefined) =>
+  new ConnectionBlockedError({
+    reason: "permission",
+    ...translatableDetail(
+      box === undefined
+        ? msg("Awake no longer lists this box for you.")
+        : msg`${{ box: box.displayName }} isn't awake.`,
+    ),
+  });
+
 const proofError = () =>
   new ConnectionBlockedError({
     reason: "configuration",
@@ -176,8 +189,25 @@ export const make = Effect.gen(function* () {
   const sessions = new Map<string, NativeSession>();
   const consoleOrigin = (yield* AwakeConsoleSession).origin;
 
+  /**
+   * Fails unless Awake says now that the box is up. The gateway and a connection token both wake a
+   * box at rest (FDD-0024 §6.3.1), so the app asks before it opens either: a socket that dropped
+   * because the box went to sleep would otherwise wake it again by reconnecting.
+   */
+  const upNow = Effect.fnUntraced(function* (box: string) {
+    const found = (yield* awake.boxes).find((listed) => listed.name === box);
+    if (found?.up !== true) return yield* restingError(found);
+  });
+  /** The same from the last list, for a request on a session the app already has. */
+  const upAsListed = Effect.fnUntraced(function* (box: string) {
+    const listed = (yield* SubscriptionRef.get(awake.observed)).boxes;
+    const found = listed?.find((candidate) => candidate.name === box);
+    if (listed !== null && found?.up !== true) return yield* restingError(found);
+  });
+
   /** The door: a connection token, with a proof of this device's key, for a native session. */
   const enter = Effect.fnUntraced(function* (box: string) {
+    yield* upNow(box);
     const grant = yield* awake.chatToken(box);
     const origin = awakeChatOrigin(grant.url, consoleOrigin);
     if (origin === null) return yield* invalidEntryError();
@@ -230,6 +260,7 @@ export const make = Effect.gen(function* () {
           current.session !== rejected &&
           current.expiresAtEpochMs - minLifeMs > now
         ) {
+          yield* upAsListed(box);
           return current;
         }
         sessions.delete(box);
@@ -283,6 +314,8 @@ export const make = Effect.gen(function* () {
   const prepare = Effect.fn("clientRuntime.awake.box.prepare")(function* (
     target: AwakeBoxConnectionTarget,
   ) {
+    // A session kept from before says nothing of the box now; entering anew asks by itself.
+    if (sessions.has(target.box)) yield* upNow(target.box);
     const current = yield* session(target.box, SOCKET_MIN_LIFE_MS);
     const descriptor = yield* readDescriptor(target.box, current);
     const socketUrl = new URL(SOCKET_PATH, current.origin);

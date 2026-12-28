@@ -166,6 +166,8 @@ import {
   forgetWorkspaceThread,
   workspaceThreadReopening,
 } from "../layout/workspace/workspace-selection-store";
+import { awakeConfig } from "../awake/appConfig";
+import { useBoxAtRest } from "../awake/useAwakeBox";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
   const first = Array.isArray(value) ? value[0] : value;
@@ -330,6 +332,20 @@ function ThreadUnavailableScreen(props: {
 }) {
   const gt = useGT();
   const { environment } = props;
+  if (props.reason === "unknown-environment" && awakeConfig !== null) {
+    return (
+      <ThreadRouteMessage
+        title={gt`This thread's box isn't open`}
+        detail={gt`The thread opens once its box is awake.`}
+      >
+        <ThreadRouteButton
+          tone="primary"
+          label={gt`Your boxes`}
+          onPress={props.onOpenConnections}
+        />
+      </ThreadRouteMessage>
+    );
+  }
   if (props.reason === "unknown-environment") {
     return (
       <ThreadRouteMessage
@@ -386,12 +402,21 @@ function ThreadUnavailableScreen(props: {
 }
 
 function ThreadConnectionWaitScreen(props: {
+  readonly environmentId: EnvironmentId;
   readonly environment: string;
   readonly connecting: boolean;
   readonly onRetry: () => void;
   readonly onOpenConnections: () => void;
 }) {
   const gt = useGT();
+  const boxAtRest = useBoxAtRest(props.environmentId);
+  if (boxAtRest !== null) {
+    return (
+      <ThreadRouteMessage title={boxAtRest} detail={gt`The thread opens once your box is awake.`}>
+        <ThreadRouteButton tone="primary" label={gt`Show your box`} onPress={props.onRetry} />
+      </ThreadRouteMessage>
+    );
+  }
   return (
     <ThreadRouteMessage
       title={
@@ -646,6 +671,7 @@ function LiveThreadRouteController(props: ThreadRouteScreenProps) {
   if (connectionWait === "unreachable" || (connectionWait === "connecting" && waitedBefore)) {
     return withInspectorHeader(
       <ThreadConnectionWaitScreen
+        environmentId={environmentId}
         environment={routeEnvironmentPresentation?.entry.target.label ?? environmentId}
         connecting={connectionWait === "connecting"}
         onRetry={() => onReconnectEnvironment(environmentId)}

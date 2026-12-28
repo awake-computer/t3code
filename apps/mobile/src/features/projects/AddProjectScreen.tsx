@@ -118,6 +118,8 @@ import {
   setComposerDraftText,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
+import { AwakeBoxState } from "../awake/AwakeBoxState";
+import { awakeConfig } from "../awake/appConfig";
 
 interface EnvironmentOption {
   readonly environmentId: EnvironmentId;
@@ -546,6 +548,7 @@ function useSelectedEnvironment(requestedEnvironmentId: EnvironmentId | null): {
 function EmptyEnvironmentState() {
   const navigation = useNavigation();
   const gt = useGT();
+  if (awakeConfig !== null) return <AwakeBoxState />;
 
   return (
     <View className="items-center gap-3 rounded-2xl bg-grouped-card px-5 py-8">

@@ -118,6 +118,8 @@ import { useRememberThreadSearch } from "../home/useThreadSearchHistory";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { useThreadListSelection } from "./ThreadListSelectionBar";
 import { APP_NAME } from "../../lib/appName";
+import { AwakeBoxCard, AwakeBoxState } from "../awake/AwakeBoxState";
+import { useNoBoxOpen } from "../awake/useAwakeBox";
 
 type SidebarListItem =
   | ThreadListRowItem
@@ -797,7 +799,10 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     !catalogState.isLoadingConnections &&
     !catalogState.hasReadyEnvironment &&
     !catalogState.hasConnectingEnvironment;
-  const listEmpty = (
+  const noBoxOpen = useNoBoxOpen();
+  const listEmpty = noBoxOpen ? (
+    <AwakeBoxState />
+  ) : (
     <View>
       <Text
         className={
@@ -888,6 +893,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={listItems.length > 0 ? <AwakeBoxCard /> : null}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
@@ -952,6 +958,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 scrollEventThrottle={16}
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
+                ListHeaderComponent={listItems.length > 0 ? <AwakeBoxCard /> : null}
                 ListEmptyComponent={listEmpty}
               />
             </GestureDetector>
