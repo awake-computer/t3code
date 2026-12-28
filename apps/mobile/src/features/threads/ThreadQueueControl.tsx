@@ -61,6 +61,7 @@ import {
   buildCancelQueuedRunCommand,
   resolveThreadQueueRowControls,
 } from "./threadQueueControlPresentation";
+import { awakeConfig } from "../awake/appConfig";
 
 const REMOVE_ACTION_WIDTH = 76;
 const THUMBNAIL_LIMIT = 3;
@@ -116,7 +117,7 @@ function QueuedRunSender(props: {
             label: senderShell?.title.trim() || linkedSender?.title.trim() || gt`Agent`,
           }
         : attribution === "t3code"
-          ? { icon: null, label: gt`Sent by T3 Code` }
+          ? { icon: null, label: awakeConfig === null ? gt`Sent by T3 Code` : gt`Sent by Awake` }
           : null;
   if (sender === null) return null;
   return (

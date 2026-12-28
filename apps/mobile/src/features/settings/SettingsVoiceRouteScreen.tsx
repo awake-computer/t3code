@@ -48,6 +48,7 @@ import {
   deviceMicrophoneOrder,
   localVoiceTranscriberAtom,
 } from "../voice-input/VoiceInputProvider";
+import { APP_NAME } from "../../lib/appName";
 
 type MicrophonePermission = "checking" | "granted" | "ask" | "denied";
 
@@ -351,7 +352,7 @@ export function SettingsVoiceRouteScreen() {
             footer={
               permission === "ask"
                 ? gt`Allow microphone access to record and to see your microphones.`
-                : gt`Turn on microphone access for ${{ product: "T3 Code" }} in Settings to use voice input.`
+                : gt`Turn on microphone access for ${{ product: APP_NAME }} in Settings to use voice input.`
             }
           >
             <SettingsActionRow

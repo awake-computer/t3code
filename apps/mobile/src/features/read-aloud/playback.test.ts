@@ -7,6 +7,7 @@ import { createAudioPlayer, setAudioModeAsync, type AudioStatus } from "expo-aud
 import { File } from "expo-file-system";
 import { acquireAudioSession, releaseAudioSession } from "../../lib/audioSession";
 import { readAloudController } from "./playback";
+import { awakeBoxHeaders } from "../awake/boxRequest";
 
 vi.mock("react-native", () => ({
   AppState: {
@@ -49,6 +50,8 @@ vi.mock("../../state/atom-registry", async () => {
   const Option = await import("effect/Option");
   return { appAtomRegistry: { get: () => Option.some({ environmentId: "host" }) } };
 });
+vi.mock("../awake/appConfig", () => ({ awakeConfig: null }));
+vi.mock("../awake/boxRequest", () => ({ awakeBoxHeaders: vi.fn(async () => ({})) }));
 vi.mock("../../state/preferences", () => ({ mobilePreferencesAtom: {} }));
 vi.mock("../../state/session", () => ({
   environmentSession: { preparedConnectionValueAtom: () => null },
@@ -245,6 +248,51 @@ it("keeps a reply resumable when recording takes focus while playback activates"
     unsubscribe();
     readAloudController.stop();
     await releaseAudioSession(recorder);
+  }
+});
+
+// Awake's gateway takes one signed request, and a player makes several of its own.
+it("plays an Awake box's speech from one signed download", async () => {
+  using _os = vi.spyOn(Platform, "OS", "get").mockReturnValue("android");
+  const signed = { authorization: "DPoP session", dpop: "proof" };
+  vi.mocked(awakeBoxHeaders).mockResolvedValueOnce(signed);
+  vi.mocked(File.downloadFileAsync).mockClear();
+  const playing = Promise.withResolvers<void>();
+  const player = {
+    play: vi.fn(() => playing.resolve()),
+    pause: vi.fn(),
+    release: vi.fn(),
+    setPlaybackRate: vi.fn(),
+    setActiveForLockScreen: vi.fn(),
+    addListener: vi.fn(),
+  };
+  vi.mocked(createAudioPlayer).mockReturnValue(
+    player as unknown as ReturnType<typeof createAudioPlayer>,
+  );
+  const url = "https://host.test/api/voice/synthesis/audio?token=stream";
+  void readAloudController.start("cloud", "reply", {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "openrouter",
+    environmentId: EnvironmentId.make("host"),
+  });
+  try {
+    await playing.promise;
+    expect(awakeBoxHeaders).toHaveBeenLastCalledWith(
+      "host",
+      { method: "GET", url },
+      expect.any(AbortSignal),
+    );
+    expect(File.downloadFileAsync).toHaveBeenCalledExactlyOnceWith(
+      url,
+      expect.anything(),
+      expect.objectContaining({ headers: signed }),
+    );
+    expect(createAudioPlayer).toHaveBeenLastCalledWith(
+      "file:///cache/speech.mp3",
+      expect.anything(),
+    );
+  } finally {
+    readAloudController.stop();
   }
 });
 

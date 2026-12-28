@@ -5,6 +5,9 @@ import { View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { T3_CODE_BRAND_MARK_SOURCE } from "./brandAssets";
+import { awakeConfig } from "../features/awake/appConfig";
+import { AwakeMark } from "../features/awake/AwakeMark";
+import { APP_NAME } from "../lib/appName";
 
 const appVariant = Constants.expoConfig?.extra?.appVariant;
 const DEFAULT_STAGE_LABEL =
@@ -19,6 +22,15 @@ export function BrandMark(props: { readonly compact?: boolean; readonly stageLab
   const compact = props.compact ?? false;
   const iconSize = compact ? 32 : 44;
   const stageLabel = props.stageLabel ?? (DEFAULT_STAGE_LABEL ? m(DEFAULT_STAGE_LABEL) : null);
+
+  if (awakeConfig !== null) {
+    return (
+      <View accessible accessibilityLabel={APP_NAME} className="flex-row items-center gap-2.5">
+        <AwakeMark size={iconSize} />
+        <Text className="text-2xl font-t3-semibold tracking-[-0.4px] text-foreground">awake</Text>
+      </View>
+    );
+  }
 
   return (
     <View className="flex-row items-center gap-3">

@@ -2,6 +2,9 @@ import type { ColorValue } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
+import { awakeConfig } from "../features/awake/appConfig";
+import { AwakeMark } from "../features/awake/AwakeMark";
+
 const ThemedPath = withUniwind(Path);
 
 export function T3Wordmark(props: {
@@ -9,6 +12,7 @@ export function T3Wordmark(props: {
   readonly color?: ColorValue;
   readonly colorClassName?: string;
 }) {
+  if (awakeConfig !== null) return <AwakeMark size={props.height} />;
   const aspectRatio = 94.3941 / 56.96;
   return (
     <Svg

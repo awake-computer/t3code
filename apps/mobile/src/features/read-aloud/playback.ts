@@ -19,7 +19,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { environmentSession } from "../../state/session";
 import { createAudioPlaybackSession, disposeAudioPlayer } from "../../lib/audioSession";
+import { APP_NAME } from "../../lib/appName";
 import { uuidv4 } from "../../lib/uuid";
+import { awakeBoxHeaders } from "../awake/boxRequest";
 import { runSpeech } from "../voice-input/voiceDestination";
 
 function pauseInBackground(settings: ReadAloudSettings) {
@@ -116,10 +118,10 @@ function systemPlayback(text: string, settings: ReadAloudSettings): SpeechPlayba
 }
 
 /** The whole speech as a file, once the environment has finished making it. */
-async function downloadSpeech(url: string, signal: AbortSignal) {
+async function downloadSpeech(url: string, signal: AbortSignal, headers: Record<string, string>) {
   const file = new File(Paths.cache, `read-aloud-${uuidv4()}.mp3`);
   try {
-    return await File.downloadFileAsync(url, file, { signal, idempotent: true });
+    return await File.downloadFileAsync(url, file, { signal, idempotent: true, headers });
   } catch (error) {
     deleteSpeech(file);
     throw error;
@@ -178,8 +180,16 @@ export const readAloudController = createReadAloudController(
     const rate = speech.rate(settings.speed);
     // AVPlayer plays a stream of unknown length only at 1×, so iOS waits for the whole speech
     // to play it faster or slower.
+    // Awake's gateway takes each request once, with a proof the player can't make, so Awake's
+    // build waits for it too.
+    const signed =
+      settings.environmentId === null
+        ? {}
+        : await awakeBoxHeaders(settings.environmentId, { method: "GET", url: speech.url }, signal);
     const file =
-      Platform.OS === "ios" && rate !== 1 ? await downloadSpeech(speech.url, signal) : null;
+      "dpop" in signed || (Platform.OS === "ios" && rate !== 1)
+        ? await downloadSpeech(speech.url, signal, signed)
+        : null;
     if (file && signal.aborted) deleteSpeech(file);
     signal.throwIfAborted();
     const player = createAudioPlayer(file?.uri ?? speech.url, { updateInterval: 500 });
@@ -249,7 +259,7 @@ export const readAloudController = createReadAloudController(
       play: async () => {
         if (pauseInBackground(settings)) return;
         if (settings.backgroundPlayback)
-          player.setActiveForLockScreen(true, { title: "T3 Code", artist: "Read aloud" });
+          player.setActiveForLockScreen(true, { title: APP_NAME, artist: "Read aloud" });
         if (!(await session.play())) throw new Error("Finish recording before reading aloud.");
       },
       pause: () => session.pause(),
@@ -266,7 +276,7 @@ export const readAloudController = createReadAloudController(
       seek: (at) => {
         const seconds = timed?.secondsAt(at);
         if (seconds === undefined) return false;
-        if (Platform.OS === "android") {
+        if (Platform.OS === "android" && file === null) {
           // ExoPlayer cannot seek a stream of unknown length; the environment opens it there.
           opensAt = seconds;
           player.replace(speech.urlAt(seconds));
