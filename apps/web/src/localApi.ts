@@ -36,6 +36,16 @@ export function createLocalApi(): LocalApi {
         }
 
         if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
+        // Awake's console sends Cross-Origin-Opener-Policy: same-origin, under which open() gives a
+        // frame of another origin no handle, and the blank tab below would stay blank. So a link
+        // opens at its address there, and a click too old for the browser to open one is refused.
+        if (window.parent !== window && window.frameElement === null) {
+          if (navigator.userActivation?.isActive === false) {
+            throw new Error(m(msg("Unable to open link.")));
+          }
+          window.open(url, "_blank", "noopener,noreferrer");
+          return;
+        }
         // `noopener` makes open() return null even on success, so open a blank tab to detect a
         // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.
         const opened = window.open("", "_blank");

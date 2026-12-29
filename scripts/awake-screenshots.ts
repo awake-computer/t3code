@@ -39,6 +39,7 @@ const origin = `http://127.0.0.1:${options.port}`;
 const boxOrigin = `http://maya-chen.localhost:${options.port}`;
 const onlyViews = options.views?.split(",");
 const [pullRequestRepository = "", pullRequestNumber = ""] = options["pull-request"].split("#");
+const PULL_REQUEST_URL = `https://github.com/${pullRequestRepository}/pull/${pullRequestNumber}`;
 
 const USER_MESSAGE =
   "Make the greeting in src/greeting.ts friendlier, then tell me what you changed.";
@@ -96,7 +97,7 @@ const consolePage = (chat: string) => `<!doctype html><html><head><meta charset=
 <style>html,body,iframe{margin:0;width:100%;height:100%;border:0;display:block}</style></head>
 <body><iframe id="chat"></iframe><script>
 const chat = document.getElementById("chat");
-chat.src = ${JSON.stringify(chat)} + location.pathname;
+chat.src = ${JSON.stringify(chat)} + location.pathname + location.search;
 const post = (message) => chat.contentWindow.postMessage(message, ${JSON.stringify(chat)});
 const alone = location.pathname === ${JSON.stringify(AWAKE_BROWSER_PATH)};
 window.awakePages = [];
@@ -705,6 +706,26 @@ function views(input: {
       },
     },
     {
+      // The same in the console's Chat tab, where its number must open it on GitHub, not leave a
+      // blank tab.
+      name: "pull-request-framed",
+      open: async (page) => {
+        await page.goto(`${CONSOLE_ORIGIN}/pull-requests?${pullRequest.toString()}`);
+        const chat = page.frameLocator("#chat");
+        await chat.getByText(input.pullRequestTitle).first().waitFor({ timeout: 60_000 });
+        const opened = page.context().waitForEvent("page", { timeout: 30_000 });
+        await chat
+          .getByRole("button", { name: `Open pull request #${pullRequestNumber} on host` })
+          .first()
+          .click({ timeout: 30_000 });
+        const address = (await opened).url();
+        if (address !== PULL_REQUEST_URL) {
+          throw new Error(`The pull request's link opened ${address} from the console's frame.`);
+        }
+        await page.mouse.move(1, 1);
+      },
+    },
+    {
       name: "diff",
       open: async (page) => {
         await openThread(page);
@@ -904,8 +925,12 @@ const devServer = NodeHttp.createServer((_request, response) => {
   response.end(DEV_PAGE);
 });
 await new Promise<void>((resolve) => devServer.listen(DEV_SERVER_PORT, "127.0.0.1", resolve));
+// With the console's own opener policy, under which Chat's frame gets no handle on a tab it opens.
 const consoleServer = NodeHttp.createServer((_request, response) => {
-  response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  response.writeHead(200, {
+    "content-type": "text/html; charset=utf-8",
+    "cross-origin-opener-policy": "same-origin",
+  });
   response.end(consolePage(origin));
 });
 await new Promise<void>((resolve) => consoleServer.listen(CONSOLE_PORT, "127.0.0.1", resolve));
@@ -1016,8 +1041,11 @@ try {
             delete headers["x-frame-options"];
             return route.fulfill({ response, headers });
           });
-          // A sign-in's page opens in a tab of its own, and nothing here leaves this machine.
-          await context.route(`https://${CLAUDE_HOST}/**`, (route) => route.fulfill({ body: "" }));
+          // A sign-in's page and a pull request's open in tabs of their own, and nothing here leaves
+          // this machine.
+          for (const outside of [`https://${CLAUDE_HOST}/**`, PULL_REQUEST_URL]) {
+            await context.route(outside, (route) => route.fulfill({ body: "" }));
+          }
           const page = await context.newPage();
           context.on("page", (opened) => void opened.close());
           page.on("pageerror", (error) => pageErrors.push(redact(error.message)));
@@ -1091,10 +1119,10 @@ try {
   NodeFS.writeFileSync(NodePath.join(out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
 }
 
-// Twenty views at every width: the framed thread, the model picker's, the Browser panel's, the
-// browser alone's, the dropped box's three and a sign-in's seven among them, the agent that isn't on
-// in the box one of them.
-const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 20);
+// Twenty-one views at every width: the framed thread and pull request, the model picker's, the
+// Browser panel's, the browser alone's, the dropped box's three and a sign-in's seven among them,
+// the agent that isn't on in the box one of them.
+const expected = THEMES.length * WIDTHS.length * (onlyViews?.length ?? 21);
 console.log(`[awake-screenshots] ${String(captured.length)} of ${String(expected)} captured.`);
 if (failures.length > 0 || captured.length !== expected) {
   const log = NodeFS.readFileSync(NodePath.join(out, "server.log"), "utf8").split("\n");
